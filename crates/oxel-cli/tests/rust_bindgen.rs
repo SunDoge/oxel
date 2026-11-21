@@ -463,6 +463,31 @@ pub fn read_optional(index: i32) -> std::option::Option<i32> {
 }
 
 
+pub struct Sample<T = i32> { value: T }
+pub enum Notice<T> {
+    Missing,
+    Received { message: Sample<T>, urgent: bool },
+}
+type Maybe<T> = Option<T>;
+type Counter = Sample<i32>;
+
+/// oxel: bridge
+pub fn take_count(value: Counter) -> Sample { Sample { value: value.value + 1 } }
+
+/// oxel: bridge
+pub fn publish_notice(value: Notice<bool>) -> Maybe<Sample<bool>> {
+    match value {
+        Notice::Missing => None,
+        Notice::Received { message, urgent } => Some(Sample { value: message.value && urgent }),
+    }
+}
+
+/// oxel: bridge
+pub fn read_counts(pair: Sample<Sample<i32>>) -> i32 { pair.value.value }
+
+/// oxel: bridge
+pub fn nested(value: Maybe<Maybe<i32>>) -> i32 { value.flatten().unwrap_or(-1) }
+
 pub struct Marker;
 pub struct Pair(u16, bool);
 type Scores = [u32; 3];
@@ -514,6 +539,20 @@ fn forward(event: Event) -> Result<Bounds, i32> {
 }
 
 fn main() {
+    assert(take_count(Sample_i32 { value: 41 }).value == 42);
+    let bool_sample = Sample_bool { value: true };
+    match publish_notice(Notice_bool.Received(bool_sample, false)) {
+        Some(value) => assert(!value.value),
+        _ => assert(false),
+    }
+    match publish_notice(Notice_bool.Missing) {
+        None => {},
+        _ => assert(false),
+    }
+    let sample = Sample_i32 { value: 29 };
+    assert(read_counts(Sample_Sample_i32 { value: sample }) == 29);
+    assert(nested(Option.Some(Option.Some(72))) == 72);
+    assert(nested(Option.Some(Option.None)) == -1);
     assert(invert(false));
     assert(!invert(true));
     match accept(true) {

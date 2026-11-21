@@ -121,6 +121,7 @@ pub(super) fn get_record(
     output: &mut String,
     types: &mut NativeTypes<'_>,
     item: &ItemStruct,
+    (rust, constructor): (&str, &str),
 ) -> syn::Result<Value> {
     let name = item.ident.unraw().to_string();
     if let Some(shape) = types
@@ -128,7 +129,7 @@ pub(super) fn get_record(
         .as_ref()
         .expect("adapter mode")
         .values
-        .get(&name)
+        .get(rust)
     {
         return Ok(shape.clone());
     }
@@ -206,7 +207,6 @@ pub(super) fn get_record(
     }
     writeln!(output, "    }}\n}}").unwrap();
 
-    let rust = format!("super::{}", item.ident);
     let bridge = types.bridge.as_mut().expect("adapter mode");
     let out = &mut bridge.rust;
     writeln!(out, "    #[repr(C)]\n    pub struct {wire} {{").unwrap();
@@ -238,15 +238,15 @@ pub(super) fn get_record(
         .iter()
         .map(|(field, _, value)| value.rust_decode(&format!("self.{field}")));
     match &item.fields {
-        Fields::Unit => writeln!(out, "            {rust}").unwrap(),
+        Fields::Unit => writeln!(out, "            {constructor}").unwrap(),
         Fields::Unnamed(_) => writeln!(
             out,
-            "            {rust}({})",
+            "            {constructor}({})",
             decoded.collect::<Vec<_>>().join(", ")
         )
         .unwrap(),
         Fields::Named(_) => {
-            writeln!(out, "            {rust} {{").unwrap();
+            writeln!(out, "            {constructor} {{").unwrap();
             for ((_, rust_field, _), value) in fields.iter().zip(decoded) {
                 writeln!(out, "                {rust_field}: {value},").unwrap();
             }
@@ -264,7 +264,7 @@ pub(super) fn get_record(
         format!("{wire} {{ {} }}", entries.join(", "))
     };
     let zero = emit_zero(output, &name, &wire, &zero);
-    let value = Value::aggregate(&name, name.clone(), rust, zero);
-    bridge.values.insert(name, value.clone());
+    let value = Value::aggregate(&name, name.clone(), rust.to_owned(), zero);
+    bridge.values.insert(rust.to_owned(), value.clone());
     Ok(value)
 }

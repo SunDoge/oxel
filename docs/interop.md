@@ -242,7 +242,9 @@ oxel bindgen abi.rs --library my_library -o library.ffi.oxel --rust-output shim.
 
 Compile the Rust module into a `cdylib` and include `library.ffi.oxel` in the Oxel sources. Regenerate the outputs together after changing the Rust source. The adapter converts numbers, booleans, nongeneric named, tuple and unit structs, and the unit, tuple and named-field forms of enum variants. These values can nest inside each other and inside Rust `Option<T>` and `Result<T, E>`. Rust `()` in a payload becomes the empty Oxel `RustUnit` struct. Ordinary Rust structs are reconstructed field by field. Tuple struct fields appear as `field_0`, `field_1`, and so on. Oxel exposes named enum variant fields as positional payloads.
 
-Fixed Rust arrays `[T; N]` become Oxel `T[]`. Use a literal length up to 256 and a supported value element type. The wrapper checks the length before entering Rust. Use native buffers for larger sequences. Same-file nongeneric aliases resolve to their underlying type. Borrowed and heap-owning values such as `String` and `Vec<T>` need an explicit ownership or buffer interface.
+Same-file generic structs, enums and type aliases can use concrete supported types at the export boundary. The generator substitutes those types into fields and emits one Oxel type per instantiation. For example, `Packet<i32>` produces `Packet_i32`. For compound or multiple type arguments, see the generated declarations for their deterministic names. Default Rust type arguments are supported. Lifetime and const parameters are outside this subset.
+
+Fixed Rust arrays `[T; N]` become Oxel `T[]`. Use a literal length up to 256 and a supported value element type. The wrapper checks the length before entering Rust. Use native buffers for larger sequences. Same-file aliases resolve to their underlying type. Borrowed and heap-owning values such as `String` and `Vec<T>` need an explicit ownership or buffer interface.
 
 Use Rust doc attributes on an exported function to describe how Oxel should pass a pointer or name the binding. These attributes compile with ordinary Rust. A doc comment such as `/// oxel: out result` has the same effect.
 

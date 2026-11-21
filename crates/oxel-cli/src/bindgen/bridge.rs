@@ -3,6 +3,7 @@
 use super::*;
 use syn::{ItemEnum, Signature};
 
+mod generic;
 mod records;
 use records::{get_array, get_record};
 
@@ -10,6 +11,7 @@ pub(super) struct Adapters {
     rust: String,
     values: HashMap<String, Value>,
     active_aliases: HashSet<String>,
+    active_specializations: HashSet<String>,
     source: blake3::Hash,
 }
 
@@ -19,6 +21,7 @@ impl Adapters {
             rust: String::new(),
             values: HashMap::new(),
             active_aliases: HashSet::new(),
+            active_specializations: HashSet::new(),
             source: blake3::hash(source.as_bytes()),
         }
     }
@@ -185,6 +188,7 @@ pub(super) fn requires_adapter(
         enum_item(ty, types).is_some()
             || standard_enum(ty, types).is_some()
             || matches!(ty, Type::Array(_))
+            || generic::declared_application(ty, types)
             || simple_type(ty).is_some_and(|name| {
                 name == "bool"
                     || types.aliases.contains_key(&name)
@@ -265,6 +269,9 @@ fn resolve_value(
             .insert("()".into(), value.clone());
         return Ok(value);
     }
+    if let Some(value) = generic::resolve(output, types, ty)? {
+        return Ok(value);
+    }
     if let Some(value) = resolve_enum(output, types, ty)? {
         return Ok(value);
     }
@@ -306,7 +313,8 @@ fn resolve_value(
         if let Some(item) = types.definitions.get(&name).copied()
             && !direct_record(item, types, &mut HashSet::new())
         {
-            return get_record(output, types, item);
+            let rust = format!("super::{}", item.ident);
+            return get_record(output, types, item, (&rust, &rust));
         }
     }
     let wire = types.by_value(ty)?;
@@ -469,7 +477,7 @@ fn get_enum(
     (rust_type, rust_constructor): (&str, &str),
 ) -> syn::Result<Value> {
     let name = item.ident.unraw().to_string();
-    let key = standard.map_or_else(|| name.clone(), |_| rust_type.to_owned());
+    let key = rust_type.to_owned();
     if let Some(shape) = types
         .bridge
         .as_ref()
