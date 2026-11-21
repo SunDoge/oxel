@@ -403,3 +403,120 @@ fn main() {
     success(oxel(root).args(["bindgen", "abi.rs", "--library", "probe", "-o", "ffi.oxel"]));
     success(oxel(root).args(["run", "--manifest-path", "oxel.toml"]));
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn bridges_distinct_enum_payloads_and_enum_arguments() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::write(
+        root.join("abi.rs"),
+        r#"
+#[repr(C)]
+pub struct Bounds { pub low: i64, pub high: i64 }
+
+pub enum Event {
+    Idle,
+    Weight(f32),
+    Range { bounds: Bounds, offset: i32 },
+}
+
+pub enum Response { Ok(Bounds), Err(i32) }
+
+/// oxel: bridge
+pub fn respond(event: Event) -> Response {
+    match event {
+        Event::Idle => Response::Err(-10),
+        Event::Weight(value) => Response::Err(value as i32),
+        Event::Range { bounds, offset } => Response::Ok(Bounds {
+            low: bounds.low + i64::from(offset),
+            high: bounds.high + i64::from(offset),
+        }),
+    }
+}
+
+/// oxel: bridge
+pub fn echo(value: Event) -> Event { value }
+
+/// oxel: bridge
+pub fn from_optional(value: Option<Bounds>) -> core::result::Result<Bounds, i32> {
+    value.ok_or(-21)
+}
+
+/// oxel: bridge
+pub fn read_optional(index: i32) -> std::option::Option<i32> {
+    (index >= 0).then_some(index)
+}
+
+include!("shim.rs");
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.oxel"),
+        r#"
+fn forward(event: Event) -> Result<Bounds, i32> {
+    let bounds = respond(event)?;
+    Result.Ok(bounds)
+}
+
+fn main() {
+    match forward(Event.Idle) {
+        Err(code) => assert(code == -10),
+        _ => assert(false),
+    }
+    match echo(Event.Weight(21.5 as f32)) {
+        Weight(value) => assert(value == 21.5 as f32),
+        _ => assert(false),
+    }
+    match from_optional(Option.None) {
+        Err(code) => assert(code == -21),
+        _ => assert(false),
+    }
+    match from_optional(Option.Some(Bounds { low: -11, high: 25 })) {
+        Ok(bounds) => assert(bounds.low == -11),
+        _ => assert(false),
+    }
+    match read_optional(99) {
+        Some(value) => assert(value == 99),
+        _ => assert(false),
+    }
+    match read_optional(-1) {
+        None => {},
+        _ => assert(false),
+    }
+    let input = Event.Range(Bounds { low: -4, high: 7 }, 12);
+    match forward(input) {
+        Ok(bounds) => {
+            assert(bounds.low == 8);
+            assert(bounds.high == 19);
+        },
+        _ => assert(false),
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("oxel.toml"),
+        "[package]\nname = 'probe'\nsources = ['main.oxel', 'ffi.oxel']\nnative_libraries = ['libprobe.so']\n",
+    ).unwrap();
+    success(oxel(root).env("PATH", "").args([
+        "bindgen",
+        "abi.rs",
+        "--library",
+        "probe",
+        "-o",
+        "ffi.oxel",
+        "--rust-output",
+        "shim.rs",
+    ]));
+    success(Command::new("rustc").current_dir(root).args([
+        "--edition=2024",
+        "--crate-type=cdylib",
+        "abi.rs",
+        "-o",
+        "libprobe.so",
+        "-Dwarnings",
+    ]));
+    success(oxel(root).args(["run", "--manifest-path", "oxel.toml"]));
+}

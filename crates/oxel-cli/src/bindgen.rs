@@ -1,5 +1,6 @@
 //! Generate Oxel declarations for the explicit C ABI of a Rust source file.
 
+mod bridge;
 mod extended;
 use std::{
     collections::{HashMap, HashSet},
@@ -25,6 +26,7 @@ pub(super) fn run(inputs: BindgenInputs, format: Format) -> ExitCode {
         source,
         library,
         output,
+        rust_output,
     } = inputs;
     if library.is_empty() || library.contains('\0') {
         return crate::arguments::usage_error(
@@ -44,7 +46,7 @@ pub(super) fn run(inputs: BindgenInputs, format: Format) -> ExitCode {
         }
     };
     let abi = rust.strip_prefix('\u{feff}').unwrap_or(&rust);
-    let bindings = match generate(abi, &library) {
+    let bindings = match generate(abi, &library, rust_output.is_some()) {
         Ok(bindings) => bindings,
         Err(error) => {
             let range = error.span().byte_range();
@@ -62,7 +64,7 @@ pub(super) fn run(inputs: BindgenInputs, format: Format) -> ExitCode {
         }
     };
 
-    if let Some(path) = &output {
+    for path in output.iter().chain(&rust_output) {
         if path.file_name().is_none() {
             return format.error(path, ERROR, "the binding output must name a file");
         }
@@ -77,9 +79,27 @@ pub(super) fn run(inputs: BindgenInputs, format: Format) -> ExitCode {
             );
         }
     }
+    if let (Some(oxel), Some(native)) = (&output, &rust_output)
+        && output_path(oxel) == output_path(native)
+    {
+        return format.error(
+            native,
+            ERROR,
+            "Oxel and Rust outputs must use different files",
+        );
+    }
+    if let Some(path) = &rust_output
+        && let Err(error) = crate::write_file(path, bindings.rust.as_bytes())
+    {
+        return format.error(
+            path,
+            ERROR,
+            format!("could not write Rust adapters: {error}"),
+        );
+    }
     let result = match &output {
-        Some(path) => crate::write_file(path, bindings.as_bytes()),
-        None => io::stdout().lock().write_all(bindings.as_bytes()),
+        Some(path) => crate::write_file(path, bindings.oxel.as_bytes()),
+        None => io::stdout().lock().write_all(bindings.oxel.as_bytes()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -91,7 +111,26 @@ pub(super) fn run(inputs: BindgenInputs, format: Format) -> ExitCode {
     }
 }
 
-fn generate(rust: &str, library: &str) -> syn::Result<String> {
+fn output_path(path: &std::path::Path) -> std::path::PathBuf {
+    if let Ok(path) = fs::canonicalize(path) {
+        return path;
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    fs::canonicalize(parent).map_or_else(
+        |_| path.to_owned(),
+        |parent| parent.join(path.file_name().unwrap()),
+    )
+}
+
+struct Bindings {
+    oxel: String,
+    rust: String,
+}
+
+fn generate(rust: &str, library: &str, bridge: bool) -> syn::Result<Bindings> {
     let file = syn::parse_str::<syn::File>(rust)?;
     reject_conditional(&file.attrs)?;
     for item in &file.items {
@@ -135,6 +174,7 @@ fn generate(rust: &str, library: &str) -> syn::Result<String> {
         definitions,
         generated_names: HashSet::new(),
         generated_enums: HashSet::new(),
+        bridge: bridge.then(|| bridge::Adapters::new(rust)),
         enums: file
             .items
             .iter()
@@ -161,7 +201,8 @@ fn generate(rust: &str, library: &str) -> syn::Result<String> {
     for item in &file.items {
         let Item::Fn(function) = item else { continue };
         let symbol = foreign_symbol(&function.attrs, &function.sig.ident)?;
-        if symbol.is_none() && !has_conditional_export(&function.attrs)? {
+        let bridge = has_bridge_annotation(&function.attrs);
+        if symbol.is_none() && !bridge && !has_conditional_export(&function.attrs)? {
             continue;
         }
         let annotations = Annotations::read(&function.attrs)?;
@@ -169,7 +210,11 @@ fn generate(rust: &str, library: &str) -> syn::Result<String> {
             continue;
         }
         reject_conditional(&function.attrs)?;
-        let Some(symbol) = symbol else { continue };
+        let symbol = match symbol {
+            Some(symbol) => symbol,
+            None if bridge => function.sig.ident.unraw().to_string(),
+            None => continue,
+        };
         let name = annotations.name.as_ref().map_or_else(
             || function.sig.ident.unraw().to_string(),
             |(name, _)| name.clone(),
@@ -227,7 +272,13 @@ fn generate(rust: &str, library: &str) -> syn::Result<String> {
         }
     }
     output.push_str(&functions);
-    Ok(output)
+    Ok(Bindings {
+        oxel: output,
+        rust: types
+            .bridge
+            .map(bridge::Adapters::finish)
+            .unwrap_or_default(),
+    })
 }
 
 fn foreign_symbol(attrs: &[Attribute], ident: &syn::Ident) -> syn::Result<Option<String>> {
@@ -331,8 +382,23 @@ enum Passing {
 #[derive(Default)]
 struct Annotations {
     skip: bool,
+    bridge: bool,
     name: Option<(String, RustSpan)>,
     parameters: HashMap<String, (Passing, RustSpan)>,
+}
+
+fn has_bridge_annotation(attrs: &[Attribute]) -> bool {
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("doc"))
+        .any(|attr| {
+            attribute_string(&attr.meta).is_ok_and(|doc| {
+                doc.value()
+                    .trim()
+                    .strip_prefix("oxel:")
+                    .is_some_and(|hint| hint.trim() == "bridge")
+            })
+        })
 }
 
 impl Annotations {
@@ -349,6 +415,10 @@ impl Annotations {
             let words: Vec<_> = hint.split_whitespace().collect();
             let span = doc.span();
             let parameter = match words.as_slice() {
+                ["bridge"] if !annotations.bridge => {
+                    annotations.bridge = true;
+                    continue;
+                }
                 ["skip"] if !annotations.skip => {
                     annotations.skip = true;
                     continue;
@@ -406,6 +476,7 @@ struct NativeTypes<'rust> {
     definitions: HashMap<String, &'rust ItemStruct>,
     generated_names: HashSet<String>,
     generated_enums: HashSet<String>,
+    bridge: Option<bridge::Adapters>,
     enums: HashMap<String, &'rust syn::ItemEnum>,
     aliases: HashMap<String, &'rust syn::ItemType>,
     used: HashSet<String>,
@@ -670,8 +741,14 @@ fn write_function(
         .abi
         .as_ref()
         .is_some_and(|abi| abi.name.as_ref().is_none_or(|name| name.value() == "C"));
+    if annotations.bridge && types.bridge.is_none() {
+        return Err(syn::Error::new(
+            sig.span(),
+            "oxel: bridge requires --rust-output",
+        ));
+    }
     if !matches!(function.vis, Visibility::Public(_))
-        || !c_abi
+        || !(c_abi || annotations.bridge && sig.abi.is_none())
         || sig.asyncness.is_some()
         || !sig.generics.params.is_empty()
         || sig.variadic.is_some()
@@ -680,6 +757,16 @@ fn write_function(
             sig.span(),
             "binding exports require a public nongeneric, nonvariadic extern \"C\" function",
         ));
+    }
+    if annotations.bridge || types.bridge.is_some() && bridge::uses_enum(sig, types) {
+        return bridge::write_function(
+            output,
+            function,
+            (name, symbol),
+            library,
+            annotations,
+            types,
+        );
     }
     if let ReturnType::Type(_, ty) = &sig.output
         && let Some(enum_name) = simple_type(ty)

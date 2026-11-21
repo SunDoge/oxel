@@ -136,6 +136,9 @@ pub(super) struct BindgenInputs {
     /// Write the generated Oxel source to this file instead of standard output.
     #[usage(long, short = 'o')]
     pub output: Option<PathBuf>,
+    /// Write Rust C ABI adapters here and include the file in the Rust ABI module.
+    #[usage(long)]
+    pub rust_output: Option<PathBuf>,
 }
 
 #[derive(Args)]

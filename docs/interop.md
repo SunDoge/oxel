@@ -205,7 +205,32 @@ pub extern "C" fn read_count(count: i32) -> ReadResult {
 }
 ```
 
-The generated Oxel signature is `fn read_count(count: i32) -> Result<u32, i32>`. These wrappers currently take unannotated by-value parameters. Rust's standard `Result<T, E>` has no C ABI layout guarantee. Convert it into the declared ABI enum at the Rust export boundary.
+The generated Oxel signature is `fn read_count(count: i32) -> Result<u32, i32>`. These wrappers currently take unannotated by-value parameters.
+
+Use a generated Rust adapter to pass enums in either direction, combine variants with different payload types, or use the standard Rust `Option` and `Result` in the Rust signature. Mark a public Rust function with `/// oxel: bridge` and include the generated Rust file in the same module. The original function can use the normal Rust ABI. The generated entry point is `extern "C"`, and only its C-layout carrier crosses P/Invoke.
+
+```rust
+pub enum Selection {
+    Default,
+    Exact { index: u32, weight: f32 },
+}
+
+/// oxel: bridge
+pub fn choose(selection: Selection) -> Result<f32, i32> {
+    match selection {
+        Selection::Default => Err(-1),
+        Selection::Exact { weight, .. } => Ok(weight),
+    }
+}
+
+include!("shim.rs");
+```
+
+```sh
+oxel bindgen abi.rs --library my_library -o library.ffi.oxel --rust-output shim.rs
+```
+
+Compile the Rust module into a `cdylib` and include `library.ffi.oxel` in the Oxel sources. Regenerate the outputs together after changing the Rust source. The adapter supports by-value numeric and supported C-layout struct payloads, including the unit, tuple and named-field forms of enum variants. Oxel exposes named variant fields as positional payloads. Standard Rust `Option<T>` and `Result<T, E>` are converted to their Oxel counterparts.
 
 Use Rust doc attributes on an exported function to describe how Oxel should pass a pointer or name the binding. These attributes compile with ordinary Rust. A doc comment such as `/// oxel: out result` has the same effect.
 
