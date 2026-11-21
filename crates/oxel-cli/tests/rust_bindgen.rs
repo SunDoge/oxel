@@ -236,6 +236,8 @@ fn calls_rust_with_generated_batch_buffers_and_retained_callbacks() {
         "oxel_rust_batch",
         "-o",
         "target/batch.ffi.oxel",
+        "--rust-output",
+        "target/batch.shim.rs",
     ]));
     let output = success(oxel(root).env_remove("LD_LIBRARY_PATH").arg("run"));
     let output = String::from_utf8(output).unwrap();
@@ -407,6 +409,18 @@ fn main() {
 #[test]
 #[cfg(target_os = "linux")]
 fn bridges_distinct_enum_payloads_and_enum_arguments() {
+    bridge_round_trip(false);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires the .NET Native AOT linker toolchain"]
+fn bridges_nested_rust_values_under_static_aot() {
+    bridge_round_trip(true);
+}
+
+#[cfg(target_os = "linux")]
+fn bridge_round_trip(native: bool) {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
     fs::write(
@@ -448,6 +462,45 @@ pub fn read_optional(index: i32) -> std::option::Option<i32> {
     (index >= 0).then_some(index)
 }
 
+
+pub struct Marker;
+pub struct Pair(u16, bool);
+type Scores = [u32; 3];
+type Verdict = Result<Option<Bounds>, i32>;
+
+pub struct Packet {
+    pair: Pair,
+    event: Option<Event>,
+    marker: Marker,
+    scores: Scores,
+    switches: [bool; 2],
+}
+
+#[repr(C)]
+pub struct Envelope {
+    packet: Packet,
+    verdict: Verdict,
+}
+
+/// oxel: bridge
+pub fn round_trip(value: Envelope) -> Result<Envelope, i32> {
+    if value.packet.pair.1 { Ok(value) } else { Err(-71) }
+}
+
+/// oxel: bridge
+pub fn invert(value: bool) -> bool { !value }
+
+/// oxel: bridge
+pub fn accept(value: bool) -> Result<(), i32> {
+    if value { Ok(()) } else { Err(-22) }
+}
+
+/// oxel: bridge
+pub fn reverse_bytes(value: [u8; 2]) -> [u8; 2] { let [first, second] = value; [second, first] }
+
+/// oxel: bridge
+pub fn empty_bytes(value: [u8; 0]) -> [u8; 0] { value }
+
 include!("shim.rs");
 "#,
     )
@@ -461,6 +514,63 @@ fn forward(event: Event) -> Result<Bounds, i32> {
 }
 
 fn main() {
+    assert(invert(false));
+    assert(!invert(true));
+    match accept(true) {
+        Ok(_) => {},
+        _ => assert(false),
+    }
+    match accept(false) {
+        Err(code) => assert(code == -22),
+        _ => assert(false),
+    }
+    let reversed = reverse_bytes([4, 8]);
+    assert(reversed[0] == 8);
+    assert(reversed[1] == 4);
+    assert(empty_bytes([]).Length == 0);
+    let packet = Packet {
+        pair: Pair { field_0: 12, field_1: true },
+        event: Option.Some(Event.Range(Bounds { low: -22, high: 34 }, 2)),
+        marker: Marker {},
+        scores: [9, 15, 24],
+        switches: [true, false],
+    };
+    let envelope = Envelope {
+        packet,
+        verdict: Result.Ok(Option.Some(Bounds { low: 6, high: 9 })),
+    };
+    match round_trip(envelope) {
+        Ok(value) => {
+            assert(value.packet.pair.field_0 == 12);
+            assert(value.packet.pair.field_1);
+            assert(value.packet.scores[2] == 24);
+            assert(value.packet.switches[0]);
+            assert(!value.packet.switches[1]);
+            match value.packet.event {
+                Some(Range(bounds, offset)) => {
+                    assert(bounds.low == -22);
+                    assert(offset == 2);
+                },
+                _ => assert(false),
+            }
+            match value.verdict {
+                Ok(Some(bounds)) => assert(bounds.high == 9),
+                _ => assert(false),
+            }
+        },
+        _ => assert(false),
+    }
+    let denied = Packet {
+        pair: Pair { field_0: 0, field_1: false },
+        event: Option.None,
+        marker: Marker {},
+        scores: [9, 15, 24],
+        switches: [true, false],
+    };
+    match round_trip(Envelope { packet: denied, verdict: Result.Err(-1) }) {
+        Err(code) => assert(code == -71),
+        _ => assert(false),
+    }
     match forward(Event.Idle) {
         Err(code) => assert(code == -10),
         _ => assert(false),
@@ -498,7 +608,7 @@ fn main() {
     )
     .unwrap();
     fs::write(root.join("oxel.toml"),
-        "[package]\nname = 'probe'\nsources = ['main.oxel', 'ffi.oxel']\nnative_libraries = ['libprobe.so']\n",
+        "[package]\nname = 'probe'\nsources = ['main.oxel', 'ffi.oxel']\n[native.probe]\ndynamic = 'libprobe.so'\nstatic = ['libprobe.a']\n",
     ).unwrap();
     success(oxel(root).env("PATH", "").args([
         "bindgen",
@@ -512,13 +622,22 @@ fn main() {
     ]));
     success(Command::new("rustc").current_dir(root).args([
         "--edition=2024",
-        "--crate-type=cdylib",
+        if native {
+            "--crate-type=staticlib"
+        } else {
+            "--crate-type=cdylib"
+        },
         "abi.rs",
         "-o",
-        "libprobe.so",
+        if native { "libprobe.a" } else { "libprobe.so" },
         "-Dwarnings",
     ]));
-    success(oxel(root).args(["run", "--manifest-path", "oxel.toml"]));
+    if native {
+        let artifact = String::from_utf8(success(oxel(root).arg("publish"))).unwrap();
+        success(&mut Command::new(root.join(artifact.trim())));
+    } else {
+        success(oxel(root).args(["run", "--manifest-path", "oxel.toml"]));
+    }
 }
 
 #[test]

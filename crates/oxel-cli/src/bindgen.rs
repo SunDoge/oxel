@@ -758,7 +758,9 @@ fn write_function(
             "binding exports require a public nongeneric, nonvariadic extern \"C\" function",
         ));
     }
-    if annotations.bridge || types.bridge.is_some() && bridge::uses_enum(sig, types) {
+    if annotations.bridge
+        || types.bridge.is_some() && bridge::requires_adapter(sig, types, &annotations)
+    {
         return bridge::write_function(
             output,
             function,

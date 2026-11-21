@@ -1,11 +1,15 @@
-//! Generate matching C-layout carriers and conversions for Rust enums.
+//! Generate matching C-layout carriers and conversions for Rust values.
 
 use super::*;
 use syn::{ItemEnum, Signature};
 
+mod records;
+use records::{get_array, get_record};
+
 pub(super) struct Adapters {
     rust: String,
-    enums: HashMap<String, Enum>,
+    values: HashMap<String, Value>,
+    active_aliases: HashSet<String>,
     source: blake3::Hash,
 }
 
@@ -13,7 +17,8 @@ impl Adapters {
     pub(super) fn new(source: &str) -> Self {
         Self {
             rust: String::new(),
-            enums: HashMap::new(),
+            values: HashMap::new(),
+            active_aliases: HashSet::new(),
             source: blake3::hash(source.as_bytes()),
         }
     }
@@ -21,7 +26,7 @@ impl Adapters {
     fn symbol(&self, symbol: &str) -> String {
         // A stale Rust adapter must not accept a carrier emitted for a
         // different source revision or version of the wire format.
-        let mut hash = blake3::Hasher::new_derive_key("oxel Rust ABI adapter v1");
+        let mut hash = blake3::Hasher::new_derive_key("oxel Rust ABI adapter v2");
         hash.update(self.source.as_bytes());
         hash.update(symbol.as_bytes());
         format!("__oxel_bridge_{}", hash.finalize().to_hex())
@@ -35,7 +40,6 @@ impl Adapters {
     }
 }
 
-#[derive(Clone)]
 struct Enum {
     name: String,
     wire: String,
@@ -44,7 +48,6 @@ struct Enum {
     native_constructor: Option<&'static str>,
 }
 
-#[derive(Clone)]
 struct Variant {
     rust_name: String,
     oxel_name: String,
@@ -53,13 +56,78 @@ struct Variant {
     fields: Vec<Field>,
 }
 
-#[derive(Clone)]
 struct Field {
     wire_name: String,
     rust_name: Option<String>,
-    rust_type: String,
-    oxel_type: String,
+    value: Value,
+}
+
+#[derive(Clone)]
+struct Value {
+    public: String,
+    wire: String,
+    rust: String,
+    rust_wire: String,
     zero: String,
+    conversion: Conversion,
+}
+
+#[derive(Clone)]
+enum Conversion {
+    Identity,
+    Bool,
+    Unit,
+    Aggregate(String),
+}
+
+impl Value {
+    fn aggregate(name: &str, public: String, rust: String, zero: String) -> Self {
+        let wire = format!("__oxel_wire_{name}");
+        Self {
+            public,
+            rust,
+            rust_wire: wire.clone(),
+            wire,
+            zero,
+            conversion: Conversion::Aggregate(name.to_owned()),
+        }
+    }
+
+    fn oxel_encode(&self, expr: &str) -> String {
+        match &self.conversion {
+            Conversion::Identity => expr.to_owned(),
+            Conversion::Bool => format!("if {expr} {{ 1 as u8 }} else {{ 0 as u8 }}"),
+            Conversion::Unit => "0 as u8".into(),
+            Conversion::Aggregate(name) => format!("__oxel_encode_{name}({expr})"),
+        }
+    }
+
+    fn oxel_decode(&self, expr: &str) -> String {
+        match &self.conversion {
+            Conversion::Identity => expr.to_owned(),
+            Conversion::Bool => format!("{expr} != 0"),
+            Conversion::Unit => "RustUnit {}".into(),
+            Conversion::Aggregate(name) => format!("__oxel_decode_{name}({expr})"),
+        }
+    }
+
+    fn rust_encode(&self, expr: &str) -> String {
+        match &self.conversion {
+            Conversion::Identity => expr.to_owned(),
+            Conversion::Bool => format!("({expr}) as u8"),
+            Conversion::Unit => format!("{{ let _ = {expr}; 0 }}"),
+            Conversion::Aggregate(_) => format!("{}::encode({expr})", self.wire),
+        }
+    }
+
+    fn rust_decode(&self, expr: &str) -> String {
+        match &self.conversion {
+            Conversion::Identity => expr.to_owned(),
+            Conversion::Bool => format!("{expr} != 0"),
+            Conversion::Unit => format!("{{ let _ = {expr}; }}"),
+            Conversion::Aggregate(_) => format!("{expr}.decode()"),
+        }
+    }
 }
 
 fn enum_item<'a>(ty: &Type, types: &NativeTypes<'a>) -> Option<&'a ItemEnum> {
@@ -108,20 +176,156 @@ fn standard_enum(ty: &Type, types: &NativeTypes<'_>) -> Option<(&'static str, Ve
     Some((kind, arguments))
 }
 
-pub(super) fn uses_enum(sig: &Signature, types: &NativeTypes<'_>) -> bool {
-    let is_enum = |ty| enum_item(ty, types).is_some() || standard_enum(ty, types).is_some();
-    matches!(&sig.output, ReturnType::Type(_, ty) if is_enum(ty.as_ref()))
+pub(super) fn requires_adapter(
+    sig: &Signature,
+    types: &NativeTypes<'_>,
+    annotations: &Annotations,
+) -> bool {
+    let needs = |ty: &Type| {
+        enum_item(ty, types).is_some()
+            || standard_enum(ty, types).is_some()
+            || matches!(ty, Type::Array(_))
+            || simple_type(ty).is_some_and(|name| {
+                name == "bool"
+                    || types.aliases.contains_key(&name)
+                    || types
+                        .definitions
+                        .get(&name)
+                        .is_some_and(|item| !direct_record(item, types, &mut HashSet::new()))
+            })
+    };
+    matches!(&sig.output, ReturnType::Type(_, ty) if needs(ty))
         || sig.inputs.iter().any(|input| {
-            matches!(input,
-            FnArg::Typed(input) if is_enum(&input.ty))
+            let Ok((name, ty)) = named_parameter(input) else {
+                return false;
+            };
+            !annotations.parameters.contains_key(&name) && needs(ty)
         })
+}
+
+fn direct_record(item: &ItemStruct, types: &NativeTypes<'_>, active: &mut HashSet<String>) -> bool {
+    let Fields::Named(fields) = &item.fields else {
+        return false;
+    };
+    let name = item.ident.unraw().to_string();
+    if fields.named.is_empty()
+        || !item.generics.params.is_empty()
+        || !item.attrs.iter().any(|attr| {
+            attr.path().is_ident("repr")
+                && attr
+                    .parse_args::<syn::Ident>()
+                    .is_ok_and(|repr| repr == "C")
+        })
+        || !active.insert(name.clone())
+    {
+        return false;
+    }
+    let direct = fields.named.iter().all(|field| {
+        matches!(field.ty, Type::Ptr(_))
+            || simple_type(&field.ty).is_some_and(|ty| {
+                numeric(&ty)
+                    || types
+                        .definitions
+                        .get(&ty)
+                        .is_some_and(|item| direct_record(item, types, active))
+            })
+    });
+    active.remove(&name);
+    direct
+}
+
+fn resolve_value(
+    output: &mut String,
+    types: &mut NativeTypes<'_>,
+    ty: &Type,
+) -> syn::Result<Value> {
+    if let Type::Array(array) = ty {
+        return get_array(output, types, array);
+    }
+    if matches!(ty, Type::Tuple(tuple) if tuple.elems.is_empty()) {
+        let adapters = types.bridge.as_ref().expect("adapter mode");
+        if let Some(value) = adapters.values.get("()") {
+            return Ok(value.clone());
+        }
+        reserve(types, "RustUnit", ty.span())?;
+        writeln!(output, "struct RustUnit {{}}").unwrap();
+        let value = Value {
+            public: "RustUnit".into(),
+            rust: "()".into(),
+            wire: "u8".into(),
+            rust_wire: "u8".into(),
+            zero: "0 as u8".into(),
+            conversion: Conversion::Unit,
+        };
+        types
+            .bridge
+            .as_mut()
+            .expect("adapter mode")
+            .values
+            .insert("()".into(), value.clone());
+        return Ok(value);
+    }
+    if let Some(value) = resolve_enum(output, types, ty)? {
+        return Ok(value);
+    }
+    if let Some(name) = simple_type(ty) {
+        if let Some(alias) = types.aliases.get(&name).copied() {
+            check_attributes(&alias.attrs, &[])?;
+            if !alias.generics.params.is_empty() || alias.generics.where_clause.is_some() {
+                return Err(syn::Error::new(
+                    alias.span(),
+                    "Rust adapter aliases must be nongeneric",
+                ));
+            }
+            let adapters = types.bridge.as_mut().expect("adapter mode");
+            if !adapters.active_aliases.insert(name.clone()) {
+                return Err(syn::Error::new(
+                    ty.span(),
+                    "recursive Rust adapter type alias",
+                ));
+            }
+            let value = resolve_value(output, types, &alias.ty);
+            types
+                .bridge
+                .as_mut()
+                .expect("adapter mode")
+                .active_aliases
+                .remove(&name);
+            return value;
+        }
+        if name == "bool" {
+            return Ok(Value {
+                public: name.clone(),
+                rust: name,
+                wire: "u8".into(),
+                rust_wire: "u8".into(),
+                zero: "0 as u8".into(),
+                conversion: Conversion::Bool,
+            });
+        }
+        if let Some(item) = types.definitions.get(&name).copied()
+            && !direct_record(item, types, &mut HashSet::new())
+        {
+            return get_record(output, types, item);
+        }
+    }
+    let wire = types.by_value(ty)?;
+    let rust_wire = rust_value_type(ty, types)?;
+    Ok(Value {
+        zero: zero_value(&wire, types, &mut HashSet::new())?,
+        public: wire.clone(),
+        wire,
+        rust: rust_wire.clone(),
+        rust_wire,
+        conversion: Conversion::Identity,
+    })
 }
 
 fn resolve_enum(
     output: &mut String,
     types: &mut NativeTypes<'_>,
     ty: &Type,
-) -> syn::Result<Option<Enum>> {
+) -> syn::Result<Option<Value>> {
     if let Some(item) = enum_item(ty, types) {
         let rust = format!("super::{}", item.ident);
         return get_enum(output, types, item, None, (&rust, &rust)).map(Some);
@@ -131,7 +335,7 @@ fn resolve_enum(
     };
     let rust_arguments = arguments
         .iter()
-        .map(|ty| rust_value_type(ty, types))
+        .map(|ty| resolve_value(output, types, ty).map(|value| value.rust))
         .collect::<syn::Result<Vec<_>>>()?;
     let a = arguments.remove(0);
     let suffix = blake3::hash(rust_arguments.join(", ").as_bytes()).to_hex();
@@ -163,7 +367,7 @@ pub(super) fn write_function(
     if !annotations.parameters.is_empty() {
         return Err(syn::Error::new(
             function.sig.span(),
-            "enum adapters take unannotated by-value parameters",
+            "Rust adapters take unannotated by-value parameters",
         ));
     }
     let mut public_params = Vec::new();
@@ -175,42 +379,28 @@ pub(super) fn write_function(
         let (parameter, ty) = named_parameter(input)?;
         check_name(&parameter, input.span())?;
         let rust_arg = format!("arg_{index}");
-        if let Some(shape) = resolve_enum(output, types, ty)? {
-            public_params.push(format!("{parameter}: {}", shape.public));
-            oxel_params.push(format!("{parameter}: {}", shape.wire));
-            rust_params.push(format!("{rust_arg}: {}", shape.wire));
-            oxel_args.push(format!("{}({parameter})", shape.oxel_encode()));
-            rust_args.push(format!("{rust_arg}.decode()"));
-        } else {
-            let oxel = types.by_value(ty)?;
-            let rust = rust_value_type(ty, types)?;
-            public_params.push(format!("{parameter}: {oxel}"));
-            oxel_params.push(format!("{parameter}: {oxel}"));
-            rust_params.push(format!("{rust_arg}: {rust}"));
-            oxel_args.push(parameter);
-            rust_args.push(rust_arg);
-        }
+        let shape = resolve_value(output, types, ty)?;
+        public_params.push(format!("{parameter}: {}", shape.public));
+        oxel_params.push(format!("{parameter}: {}", shape.wire));
+        rust_params.push(format!("{rust_arg}: {}", shape.rust_wire));
+        oxel_args.push(shape.oxel_encode(&parameter));
+        rust_args.push(shape.rust_decode(&rust_arg));
     }
-    let mut oxel_result = String::new();
-    let mut public_result = String::new();
-    let mut rust_result = String::new();
-    let result_enum = match &function.sig.output {
-        ReturnType::Type(_, ty) if !matches!(ty.as_ref(), Type::Tuple(tuple) if tuple.elems.is_empty()) =>
-        {
-            let shape = resolve_enum(output, types, ty)?;
-            if let Some(shape) = &shape {
-                oxel_result = format!(" -> {}", shape.wire);
-                public_result = format!(" -> {}", shape.public);
-                rust_result = format!(" -> {}", shape.wire);
-            } else {
-                oxel_result = format!(" -> {}", types.by_value(ty)?);
-                public_result.clone_from(&oxel_result);
-                rust_result = format!(" -> {}", rust_value_type(ty, types)?);
-            }
-            shape
+    let result = match &function.sig.output {
+        ReturnType::Type(_, ty) if !matches!(ty.as_ref(), Type::Tuple(tuple) if tuple.elems.is_empty()) => {
+            Some(resolve_value(output, types, ty)?)
         }
         _ => None,
     };
+    let oxel_result = result
+        .as_ref()
+        .map_or_else(String::new, |shape| format!(" -> {}", shape.wire));
+    let public_result = result
+        .as_ref()
+        .map_or_else(String::new, |shape| format!(" -> {}", shape.public));
+    let rust_result = result
+        .as_ref()
+        .map_or_else(String::new, |shape| format!(" -> {}", shape.rust_wire));
     let raw = format!("__oxel_bridge_{name}");
     reserve(types, &raw, function.sig.ident.span())?;
     // Keep each generated adapter symbol distinct from its original export.
@@ -222,11 +412,8 @@ pub(super) fn write_function(
     } else {
         rust_call
     };
-    let (oxel_call, rust_call) = if let Some(shape) = result_enum {
-        (
-            format!("{}({oxel_call})", shape.oxel_decode()),
-            format!("{}::encode({rust_call})", shape.wire),
-        )
+    let (oxel_call, rust_call) = if let Some(shape) = result {
+        (shape.oxel_decode(&oxel_call), shape.rust_encode(&rust_call))
     } else {
         (oxel_call, rust_call)
     };
@@ -259,7 +446,7 @@ fn reserve(types: &mut NativeTypes<'_>, name: &str, span: RustSpan) -> syn::Resu
     {
         return Err(syn::Error::new(
             span,
-            format!("'{name}' conflicts with a generated native enum binding"),
+            format!("'{name}' conflicts with a generated Rust adapter binding"),
         ));
     }
     Ok(())
@@ -280,14 +467,15 @@ fn get_enum(
     item: &ItemEnum,
     standard: Option<&'static str>,
     (rust_type, rust_constructor): (&str, &str),
-) -> syn::Result<Enum> {
+) -> syn::Result<Value> {
     let name = item.ident.unraw().to_string();
+    let key = standard.map_or_else(|| name.clone(), |_| rust_type.to_owned());
     if let Some(shape) = types
         .bridge
         .as_ref()
         .expect("adapter mode")
-        .enums
-        .get(&name)
+        .values
+        .get(&key)
     {
         return Ok(shape.clone());
     }
@@ -304,6 +492,7 @@ fn get_enum(
         &wire,
         &format!("__oxel_encode_{name}"),
         &format!("__oxel_decode_{name}"),
+        &format!("__oxel_zero_{name}"),
     ] {
         reserve(types, generated, item.ident.span())?;
     }
@@ -315,13 +504,10 @@ fn get_enum(
         let mut fields = Vec::new();
         for (index, field) in variant.fields.iter().enumerate() {
             check_attributes(&field.attrs, &[])?;
-            let oxel_type = types.by_value(&field.ty)?;
             fields.push(Field {
                 wire_name: format!("variant_{tag}_field_{index}"),
                 rust_name: field.ident.as_ref().map(ToString::to_string),
-                rust_type: rust_value_type(&field.ty, types)?,
-                zero: zero_value(&oxel_type, types, &mut HashSet::new())?,
-                oxel_type,
+                value: resolve_value(output, types, &field.ty)?,
             });
         }
         variants.push(Variant {
@@ -339,15 +525,15 @@ fn get_enum(
         .then_some("Result")
     });
     let public = match native_constructor {
-        Some("Option") => format!("Option<{}>", variants[1].fields[0].oxel_type),
+        Some("Option") => format!("Option<{}>", variants[1].fields[0].value.public),
         Some("Result") => format!(
             "Result<{}, {}>",
-            variants[0].fields[0].oxel_type, variants[1].fields[0].oxel_type
+            variants[0].fields[0].value.public, variants[1].fields[0].value.public
         ),
         _ => name.clone(),
     };
     let shape = Enum {
-        name,
+        name: name.clone(),
         wire,
         public,
         variants,
@@ -356,8 +542,31 @@ fn get_enum(
     shape.write_oxel(output);
     let bridge = types.bridge.as_mut().expect("adapter mode");
     shape.write_rust(&mut bridge.rust, rust_type, rust_constructor);
-    bridge.enums.insert(shape.name.clone(), shape.clone());
-    Ok(shape)
+    let fields = shape
+        .fields()
+        .map(|field| format!("{}: {}", field.wire_name, field.value.zero));
+    let zero = wire_zero(&shape.wire, "tag: 0", fields);
+    let zero = emit_zero(output, &shape.name, &shape.wire, &zero);
+    let value = Value::aggregate(
+        &shape.name,
+        shape.public.clone(),
+        rust_type.to_owned(),
+        zero,
+    );
+    bridge.values.insert(key, value.clone());
+    Ok(value)
+}
+
+fn emit_zero(output: &mut String, name: &str, wire: &str, zero: &str) -> String {
+    let name = format!("__oxel_zero_{name}");
+    writeln!(output, "fn {name}() -> {wire} {{ {zero} }}").unwrap();
+    format!("{name}()")
+}
+
+fn wire_zero(wire: &str, leading: &str, fields: impl Iterator<Item = String>) -> String {
+    let mut values = vec![leading.to_owned()];
+    values.extend(fields);
+    format!("{wire} {{ {} }}", values.join(", "))
 }
 
 fn zero_value(
@@ -462,7 +671,10 @@ impl Enum {
             for variant in &self.variants {
                 let declaration = variant.oxel_variant(
                     &variant.oxel_name,
-                    variant.fields.iter().map(|field| field.oxel_type.clone()),
+                    variant
+                        .fields
+                        .iter()
+                        .map(|field| field.value.public.clone()),
                 );
                 writeln!(output, "    {},", declaration).unwrap();
             }
@@ -471,7 +683,7 @@ impl Enum {
         let wire = &self.wire;
         writeln!(output, "struct {wire} {{\n    tag: u32,").unwrap();
         for field in self.fields() {
-            writeln!(output, "    {}: {},", field.wire_name, field.oxel_type).unwrap();
+            writeln!(output, "    {}: {},", field.wire_name, field.value.wire).unwrap();
         }
         writeln!(output, "}}").unwrap();
         writeln!(
@@ -490,9 +702,9 @@ impl Enum {
             for (index, other) in self.variants.iter().enumerate() {
                 for field in &other.fields {
                     let value = if index == tag {
-                        &field.wire_name
+                        field.value.oxel_encode(&field.wire_name)
                     } else {
-                        &field.zero
+                        field.value.zero.clone()
                     };
                     write!(output, " {}: {value},", field.wire_name).unwrap();
                 }
@@ -521,10 +733,11 @@ impl Enum {
             };
             let value = variant.oxel_variant(
                 &format!("{constructor}.{}", variant.oxel_name),
-                variant
-                    .fields
-                    .iter()
-                    .map(|field| format!("value.{}", field.wire_name)),
+                variant.fields.iter().map(|field| {
+                    field
+                        .value
+                        .oxel_decode(&format!("value.{}", field.wire_name))
+                }),
             );
             writeln!(output, "        {pattern} => {value},").unwrap();
         }
@@ -539,7 +752,12 @@ impl Enum {
         )
         .unwrap();
         for field in self.fields() {
-            writeln!(output, "        {}: {},", field.wire_name, field.rust_type).unwrap();
+            writeln!(
+                output,
+                "        {}: {},",
+                field.wire_name, field.value.rust_wire
+            )
+            .unwrap();
         }
         writeln!(
             output,
@@ -563,8 +781,9 @@ impl Enum {
             for field in &variant.fields {
                 writeln!(
                     output,
-                    "                    wire.{0} = {0};",
-                    field.wire_name
+                    "                    wire.{} = {};",
+                    field.wire_name,
+                    field.value.rust_encode(&field.wire_name)
                 )
                 .unwrap();
             }
@@ -579,10 +798,11 @@ impl Enum {
         for (tag, variant) in self.variants.iter().enumerate() {
             let value = variant.rust_variant(
                 constructor,
-                variant
-                    .fields
-                    .iter()
-                    .map(|field| format!("self.{}", field.wire_name)),
+                variant.fields.iter().map(|field| {
+                    field
+                        .value
+                        .rust_decode(&format!("self.{}", field.wire_name))
+                }),
             );
             writeln!(output, "                {tag} => {value},").unwrap();
         }
