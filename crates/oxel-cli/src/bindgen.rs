@@ -170,11 +170,12 @@ fn generate(rust: &str, library: &str, bridge: bool) -> syn::Result<Bindings> {
         }
     }
 
+    let library = string_literal(library);
     let mut types = NativeTypes {
         definitions,
         generated_names: HashSet::new(),
         generated_enums: HashSet::new(),
-        bridge: bridge.then(|| bridge::Adapters::new(rust)),
+        bridge: bridge.then(|| bridge::Adapters::new(rust, &library)),
         enums: file
             .items
             .iter()
@@ -194,7 +195,6 @@ fn generate(rust: &str, library: &str, bridge: bool) -> syn::Result<Bindings> {
         used: HashSet::new(),
         pending: Vec::new(),
     };
-    let library = string_literal(library);
     let mut functions = String::new();
     let mut names = HashSet::new();
     let mut symbols = HashSet::new();

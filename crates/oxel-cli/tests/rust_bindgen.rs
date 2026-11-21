@@ -526,6 +526,48 @@ pub fn reverse_bytes(value: [u8; 2]) -> [u8; 2] { let [first, second] = value; [
 /// oxel: bridge
 pub fn empty_bytes(value: [u8; 0]) -> [u8; 0] { value }
 
+
+pub struct Message {
+    label: String,
+    bytes: std::vec::Vec<u8>,
+}
+
+pub enum Transfer { Empty, Deliver(Message) }
+
+/// oxel: bridge
+pub fn exchange(value: Transfer) -> Result<Message, String> {
+    match value {
+        Transfer::Empty => Err("missing 🌱".into()),
+        Transfer::Deliver(mut message) => {
+            message.label.push('✓');
+            message.bytes.reverse();
+            Ok(message)
+        }
+    }
+}
+
+/// oxel: bridge
+pub fn echo_string(value: std::string::String) -> String { value }
+
+/// oxel: bridge
+pub fn assert_pair(value: String, pair: [u8; 2]) {
+    assert_eq!(value, "payload");
+    assert_eq!(pair, [20, 30]);
+}
+
+
+/// oxel: bridge
+pub fn reverse_messages(mut value: Vec<Message>) -> Vec<Message> {
+    value.reverse();
+    value
+}
+
+/// oxel: bridge
+pub fn mirror_rows(value: Vec<Vec<i32>>) -> Vec<Vec<i32>> { value }
+
+/// oxel: bridge
+pub fn labels(value: Vec<Option<String>>) -> Vec<Option<String>> { value }
+
 include!("shim.rs");
 "#,
     )
@@ -539,6 +581,56 @@ fn forward(event: Event) -> Result<Bounds, i32> {
 }
 
 fn main() {
+    let messages = reverse_messages([
+        Message { label: "first", bytes: [254, 3] },
+        Message { label: "second 🌱", bytes: [] },
+    ]);
+    assert(messages.Length == 2);
+    assert(messages[0].label == "second 🌱");
+    assert(messages[0].bytes.Length == 0);
+    assert(messages[1].bytes[0] == 254);
+    assert(reverse_messages([]).Length == 0);
+    let rows = mirror_rows([[10, -15], [], [27]]);
+    assert(rows.Length == 3);
+    assert(rows[0][1] == -15);
+    assert(rows[1].Length == 0);
+    assert(rows[2][0] == 27);
+    let words = labels([Option.None, Option.Some("雪")]);
+    match words[0] {
+        None => {},
+        _ => assert(false),
+    }
+    match words[1] {
+        Some(value) => assert(value == "雪"),
+        _ => assert(false),
+    }
+    assert(echo_string("") == "");
+    assert(echo_string("雪\0🙂") == "雪\0🙂");
+    match exchange(Transfer.Empty) {
+        Err(error) => assert(error == "missing 🌱"),
+        _ => assert(false),
+    }
+    match exchange(Transfer.Deliver(Message { label: "雪\0", bytes: [0, 255, 8] })) {
+        Ok(message) => {
+            assert(message.label == "雪\0✓");
+            assert(message.bytes.Length == 3);
+            assert(message.bytes[0] == 8);
+            assert(message.bytes[1] == 255);
+        },
+        _ => assert(false),
+    }
+    match exchange(Transfer.Deliver(Message { label: "", bytes: [] })) {
+        Ok(message) => assert(message.bytes.Length == 0),
+        _ => assert(false),
+    }
+    let mut failed = false;
+    try {
+        assert_pair("payload", [20]);
+    } catch (_: System.Exception) {
+        failed = true;
+    }
+    assert(failed);
+    assert_pair("payload", [20, 30]);
     assert(take_count(Sample_i32 { value: 41 }).value == 42);
     let bool_sample = Sample_bool { value: true };
     match publish_notice(Notice_bool.Received(bool_sample, false)) {
@@ -647,7 +739,7 @@ fn main() {
     )
     .unwrap();
     fs::write(root.join("oxel.toml"),
-        "[package]\nname = 'probe'\nsources = ['main.oxel', 'ffi.oxel']\n[native.probe]\ndynamic = 'libprobe.so'\nstatic = ['libprobe.a']\n",
+        "[package]\nframework = true\nname = 'probe'\nsources = ['main.oxel', 'ffi.oxel']\n[native.probe]\ndynamic = 'libprobe.so'\nstatic = ['libprobe.a']\n",
     ).unwrap();
     success(oxel(root).env("PATH", "").args([
         "bindgen",

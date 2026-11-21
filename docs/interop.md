@@ -244,7 +244,9 @@ Compile the Rust module into a `cdylib` and include `library.ffi.oxel` in the Ox
 
 Same-file generic structs, enums and type aliases can use concrete supported types at the export boundary. The generator substitutes those types into fields and emits one Oxel type per instantiation. For example, `Packet<i32>` produces `Packet_i32`. For compound or multiple type arguments, see the generated declarations for their deterministic names. Default Rust type arguments are supported. Lifetime and const parameters are outside this subset.
 
-Fixed Rust arrays `[T; N]` become Oxel `T[]`. Use a literal length up to 256 and a supported value element type. The wrapper checks the length before entering Rust. Use native buffers for larger sequences. Same-file aliases resolve to their underlying type. Borrowed and heap-owning values such as `String` and `Vec<T>` need an explicit ownership or buffer interface.
+Fixed Rust arrays `[T; N]` become Oxel `T[]`. Use a literal length up to 256 and a supported value element type. The wrapper checks the length before entering Rust. Same-file aliases resolve to their underlying type.
+
+With `framework = true` or `--framework`, Rust `String` and `Vec<T>` become Oxel `string` and `T[]`. They can appear inside supported structs, enums, and other vectors. Each wrapper creates a Rust-owned call scope and releases it on normal return or on an Oxel exception. Values returned to Oxel are managed copies. Strings cross as length-delimited UTF-8, including embedded NULs. `Vec<u8>` uses a bulk copy. Other vectors convert one element at a time. Use native buffers for large collections where this per-element cost matters. Borrowed references, recursive value graphs, and ownership-bearing types other than the supported string and vector forms need an explicit ABI interface.
 
 Use Rust doc attributes on an exported function to describe how Oxel should pass a pointer or name the binding. These attributes compile with ordinary Rust. A doc comment such as `/// oxel: out result` has the same effect.
 

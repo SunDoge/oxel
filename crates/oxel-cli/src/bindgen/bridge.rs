@@ -4,6 +4,7 @@ use super::*;
 use syn::{ItemEnum, Signature};
 
 mod generic;
+mod owned;
 mod records;
 use records::{get_array, get_record};
 
@@ -13,23 +14,27 @@ pub(super) struct Adapters {
     active_aliases: HashSet<String>,
     active_specializations: HashSet<String>,
     source: blake3::Hash,
+    owns_values: bool,
+    library: String,
 }
 
 impl Adapters {
-    pub(super) fn new(source: &str) -> Self {
+    pub(super) fn new(source: &str, library: &str) -> Self {
         Self {
             rust: String::new(),
             values: HashMap::new(),
             active_aliases: HashSet::new(),
             active_specializations: HashSet::new(),
             source: blake3::hash(source.as_bytes()),
+            owns_values: false,
+            library: library.to_owned(),
         }
     }
 
     fn symbol(&self, symbol: &str) -> String {
         // A stale Rust adapter must not accept a carrier emitted for a
         // different source revision or version of the wire format.
-        let mut hash = blake3::Hasher::new_derive_key("oxel Rust ABI adapter v2");
+        let mut hash = blake3::Hasher::new_derive_key("oxel Rust ABI adapter v3");
         hash.update(self.source.as_bytes());
         hash.update(symbol.as_bytes());
         format!("__oxel_bridge_{}", hash.finalize().to_hex())
@@ -80,11 +85,12 @@ enum Conversion {
     Identity,
     Bool,
     Unit,
-    Aggregate(String),
+    Aggregate { name: String, arena: bool },
+    Bytes { string: bool },
 }
 
 impl Value {
-    fn aggregate(name: &str, public: String, rust: String, zero: String) -> Self {
+    fn aggregate(name: &str, public: String, rust: String, zero: String, arena: bool) -> Self {
         let wire = format!("__oxel_wire_{name}");
         Self {
             public,
@@ -92,8 +98,18 @@ impl Value {
             rust_wire: wire.clone(),
             wire,
             zero,
-            conversion: Conversion::Aggregate(name.to_owned()),
+            conversion: Conversion::Aggregate {
+                name: name.to_owned(),
+                arena,
+            },
         }
+    }
+
+    fn uses_arena(&self) -> bool {
+        matches!(
+            self.conversion,
+            Conversion::Bytes { .. } | Conversion::Aggregate { arena: true, .. }
+        )
     }
 
     fn oxel_encode(&self, expr: &str) -> String {
@@ -101,7 +117,17 @@ impl Value {
             Conversion::Identity => expr.to_owned(),
             Conversion::Bool => format!("if {expr} {{ 1 as u8 }} else {{ 0 as u8 }}"),
             Conversion::Unit => "0 as u8".into(),
-            Conversion::Aggregate(name) => format!("__oxel_encode_{name}({expr})"),
+            Conversion::Aggregate { name, arena } => {
+                format!("__oxel_encode_{name}({expr}{})", owned::argument(*arena))
+            }
+            Conversion::Bytes { string } => {
+                let fn_name = if *string {
+                    "__oxel_store_string"
+                } else {
+                    "__oxel_store_bytes"
+                };
+                format!("{fn_name}(__oxel_arena, {expr})")
+            }
         }
     }
 
@@ -110,7 +136,17 @@ impl Value {
             Conversion::Identity => expr.to_owned(),
             Conversion::Bool => format!("{expr} != 0"),
             Conversion::Unit => "RustUnit {}".into(),
-            Conversion::Aggregate(name) => format!("__oxel_decode_{name}({expr})"),
+            Conversion::Aggregate { name, arena } => {
+                format!("__oxel_decode_{name}({expr}{})", owned::argument(*arena))
+            }
+            Conversion::Bytes { string } => {
+                let fn_name = if *string {
+                    "__oxel_load_string"
+                } else {
+                    "__oxel_load_bytes"
+                };
+                format!("{fn_name}(__oxel_arena, {expr})")
+            }
         }
     }
 
@@ -119,7 +155,17 @@ impl Value {
             Conversion::Identity => expr.to_owned(),
             Conversion::Bool => format!("({expr}) as u8"),
             Conversion::Unit => format!("{{ let _ = {expr}; 0 }}"),
-            Conversion::Aggregate(_) => format!("{}::encode({expr})", self.wire),
+            Conversion::Aggregate { arena, .. } => {
+                format!("{}::encode({expr}{})", self.wire, owned::argument(*arena))
+            }
+            Conversion::Bytes { string } => {
+                let value = if *string {
+                    format!("({expr}).into_bytes()")
+                } else {
+                    expr.to_owned()
+                };
+                format!("__oxel_arena.store_bytes({value})")
+            }
         }
     }
 
@@ -128,7 +174,19 @@ impl Value {
             Conversion::Identity => expr.to_owned(),
             Conversion::Bool => format!("{expr} != 0"),
             Conversion::Unit => format!("{{ let _ = {expr}; }}"),
-            Conversion::Aggregate(_) => format!("{expr}.decode()"),
+            Conversion::Aggregate { arena, .. } => {
+                format!("{expr}.decode({})", if *arena { owned::NAME } else { "" })
+            }
+            Conversion::Bytes { string } => {
+                let bytes = format!("__oxel_arena.take_bytes({expr})");
+                if *string {
+                    format!(
+                        "::std::string::String::from_utf8({bytes}).unwrap_or_else(|_| ::std::process::abort())"
+                    )
+                } else {
+                    bytes
+                }
+            }
         }
     }
 }
@@ -188,6 +246,7 @@ pub(super) fn requires_adapter(
         enum_item(ty, types).is_some()
             || standard_enum(ty, types).is_some()
             || matches!(ty, Type::Array(_))
+            || owned::standard_type(ty, types).is_some()
             || generic::declared_application(ty, types)
             || simple_type(ty).is_some_and(|name| {
                 name == "bool"
@@ -243,6 +302,12 @@ fn resolve_value(
     types: &mut NativeTypes<'_>,
     ty: &Type,
 ) -> syn::Result<Value> {
+    if let Some(standard) = owned::standard_type(ty, types) {
+        return match standard {
+            owned::StandardType::String => Ok(owned::value(true)),
+            owned::StandardType::Vec(element) => owned::vector(output, types, element, ty.span()),
+        };
+    }
     if let Type::Array(array) = ty {
         return get_array(output, types, array);
     }
@@ -383,11 +448,13 @@ pub(super) fn write_function(
     let mut rust_params = Vec::new();
     let mut oxel_args = Vec::new();
     let mut rust_args = Vec::new();
+    let mut arena = false;
     for (index, input) in function.sig.inputs.iter().enumerate() {
         let (parameter, ty) = named_parameter(input)?;
         check_name(&parameter, input.span())?;
         let rust_arg = format!("arg_{index}");
         let shape = resolve_value(output, types, ty)?;
+        arena |= shape.uses_arena();
         public_params.push(format!("{parameter}: {}", shape.public));
         oxel_params.push(format!("{parameter}: {}", shape.wire));
         rust_params.push(format!("{rust_arg}: {}", shape.rust_wire));
@@ -400,6 +467,22 @@ pub(super) fn write_function(
         }
         _ => None,
     };
+    arena |= result.as_ref().is_some_and(Value::uses_arena);
+    if arena {
+        for input in &function.sig.inputs {
+            let (parameter, _) = named_parameter(input)?;
+            if matches!(parameter.as_str(), owned::NAME | owned::SCOPE) {
+                return Err(syn::Error::new(
+                    input.span(),
+                    "parameter conflicts with generated Rust ownership scope",
+                ));
+            }
+        }
+        owned::ensure(output, types, function.sig.span())?;
+        oxel_params.insert(0, "__oxel_arena: nint".into());
+        rust_params.insert(0, "handle: *mut __OxArena".into());
+        oxel_args.insert(0, owned::NAME.into());
+    }
     let oxel_result = result
         .as_ref()
         .map_or_else(String::new, |shape| format!(" -> {}", shape.wire));
@@ -421,7 +504,15 @@ pub(super) fn write_function(
         rust_call
     };
     let (oxel_call, rust_call) = if let Some(shape) = result {
-        (shape.oxel_decode(&oxel_call), shape.rust_encode(&rust_call))
+        let encoded = if shape.uses_arena() {
+            format!(
+                "let result = {rust_call};\n        {}",
+                shape.rust_encode("result")
+            )
+        } else {
+            shape.rust_encode(&rust_call)
+        };
+        (shape.oxel_decode(&oxel_call), encoded)
     } else {
         (oxel_call, rust_call)
     };
@@ -431,16 +522,38 @@ pub(super) fn write_function(
         oxel_params.join(", ")
     )
     .unwrap();
+    let oxel_body = if arena {
+        let tail = if public_result.is_empty() {
+            format!("{oxel_call};")
+        } else {
+            format!("return {oxel_call};")
+        };
+        format!(
+            "using __oxel_scope = (__oxel_call_scope {{ handle: __oxel_arena_new() }}) {{\n        let __oxel_arena = __oxel_scope.handle;\n        {tail}\n    }}"
+        )
+    } else {
+        oxel_call
+    };
     writeln!(
         output,
-        "fn {name}({}){public_result} {{ {oxel_call} }}\n",
+        "fn {name}({}){public_result} {{ {oxel_body} }}\n",
         public_params.join(", ")
     )
     .unwrap();
+    // Evaluate the Rust call before borrowing the arena again to encode an
+    // owned return value. Argument conversions can also borrow the arena.
+    let (qualifier, rust_body) = if arena {
+        (
+            "unsafe ",
+            format!("let __oxel_arena = unsafe {{ &mut *handle }};\n        {rust_call}"),
+        )
+    } else {
+        ("", rust_call)
+    };
     let bridge = types.bridge.as_mut().expect("adapter mode");
     writeln!(
         bridge.rust,
-        "    #[unsafe(no_mangle)]\n    pub extern \"C\" fn {adapter}({}){rust_result} {{\n        {rust_call}\n    }}",
+        "    #[unsafe(no_mangle)]\n    pub {qualifier}extern \"C\" fn {adapter}({}){rust_result} {{\n        {rust_body}\n    }}",
         rust_params.join(", ")
     )
     .unwrap();
@@ -560,6 +673,7 @@ fn get_enum(
         shape.public.clone(),
         rust_type.to_owned(),
         zero,
+        shape.uses_arena(),
     );
     bridge.values.insert(key, value.clone());
     Ok(value)
@@ -668,11 +782,16 @@ impl Enum {
         format!("__oxel_decode_{}", self.name)
     }
 
+    fn uses_arena(&self) -> bool {
+        self.fields().any(|field| field.value.uses_arena())
+    }
+
     fn fields(&self) -> impl Iterator<Item = &Field> {
         self.variants.iter().flat_map(|variant| &variant.fields)
     }
 
     fn write_oxel(&self, output: &mut String) {
+        let arena = owned::parameter(self.uses_arena(), false);
         let constructor = self.native_constructor.unwrap_or(&self.name);
         if self.native_constructor.is_none() {
             writeln!(output, "enum {} {{", self.name).unwrap();
@@ -696,7 +815,7 @@ impl Enum {
         writeln!(output, "}}").unwrap();
         writeln!(
             output,
-            "fn {}(value: {}) -> {wire} {{\n    match value {{",
+            "fn {}(value: {}{arena}) -> {wire} {{\n    match value {{",
             self.oxel_encode(),
             self.public
         )
@@ -722,7 +841,7 @@ impl Enum {
         writeln!(output, "    }}\n}}").unwrap();
         writeln!(
             output,
-            "fn {}(value: {wire}) -> {} {{",
+            "fn {}(value: {wire}{arena}) -> {} {{",
             self.oxel_decode(),
             self.public
         )
@@ -753,6 +872,7 @@ impl Enum {
     }
 
     fn write_rust(&self, output: &mut String, ty: &str, constructor: &str) {
+        let arena = owned::parameter(self.uses_arena(), true);
         let wire = &self.wire;
         writeln!(
             output,
@@ -774,7 +894,7 @@ impl Enum {
         .unwrap();
         writeln!(
             output,
-            "        fn encode(value: {ty}) -> Self {{\n            match value {{"
+            "        fn encode(value: {ty}{arena}) -> Self {{\n            match value {{"
         )
         .unwrap();
         for (tag, variant) in self.variants.iter().enumerate() {
@@ -800,7 +920,7 @@ impl Enum {
         writeln!(output, "            }}\n        }}").unwrap();
         writeln!(
             output,
-            "        fn decode(self) -> {ty} {{\n            match self.tag {{"
+            "        fn decode(self{arena}) -> {ty} {{\n            match self.tag {{"
         )
         .unwrap();
         for (tag, variant) in self.variants.iter().enumerate() {

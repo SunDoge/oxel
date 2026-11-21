@@ -28,6 +28,9 @@ pub(super) fn get_array(
         ));
     }
     let element = resolve_value(output, types, &array.elem)?;
+    let uses_arena = length != 0 && element.uses_arena();
+    let oxel_arena = owned::parameter(uses_arena, false);
+    let rust_arena = owned::parameter(uses_arena, true);
     let rust = format!("[{}; {length}]", element.rust);
     let name = format!("array_{}", blake3::hash(rust.as_bytes()).to_hex());
     let key = format!("[{rust}]");
@@ -92,7 +95,7 @@ pub(super) fn get_array(
         .map(|field| element.oxel_decode(&format!("value.{field}")))
         .collect::<Vec<_>>()
         .join(", ");
-    writeln!(output, "struct {wire} {{ {oxel_fields} }}\nfn {encode}(value: {public}) -> {wire} {{\n    assert(value.Length == {length});\n    {wire} {{ {oxel_encoded} }}\n}}\nfn {decode}(value: {wire}) -> {public} {{ [{oxel_decoded}] }}").unwrap();
+    writeln!(output, "struct {wire} {{ {oxel_fields} }}\nfn {encode}(value: {public}{oxel_arena}) -> {wire} {{\n    assert(value.Length == {length});\n    {wire} {{ {oxel_encoded} }}\n}}\nfn {decode}(value: {wire}{oxel_arena}) -> {public} {{ [{oxel_decoded}] }}").unwrap();
 
     let rust_encoded = if fields.is_empty() {
         "padding: 0".to_owned()
@@ -110,9 +113,9 @@ pub(super) fn get_array(
         .join(", ");
     let bindings = fields.join(", ");
     let bridge = types.bridge.as_mut().expect("adapter mode");
-    writeln!(bridge.rust, "    #[repr(C)]\n    pub struct {wire} {{ {rust_fields} }}\n    #[allow(dead_code)]\n    impl {wire} {{\n        fn encode(value: {rust}) -> Self {{\n            let [{bindings}] = value;\n            Self {{ {rust_encoded} }}\n        }}\n        fn decode(self) -> {rust} {{ [{rust_decoded}] }}\n    }}").unwrap();
+    writeln!(bridge.rust, "    #[repr(C)]\n    pub struct {wire} {{ {rust_fields} }}\n    #[allow(dead_code)]\n    impl {wire} {{\n        fn encode(value: {rust}{rust_arena}) -> Self {{\n            let [{bindings}] = value;\n            Self {{ {rust_encoded} }}\n        }}\n        fn decode(self{rust_arena}) -> {rust} {{ [{rust_decoded}] }}\n    }}").unwrap();
     let zero = emit_zero(output, &name, &wire, &zero);
-    let value = Value::aggregate(&name, public, rust, zero);
+    let value = Value::aggregate(&name, public, rust, zero, uses_arena);
     bridge.values.insert(key, value.clone());
     Ok(value)
 }
@@ -165,6 +168,9 @@ pub(super) fn get_record(
             resolve_value(output, types, &field.ty)?,
         ));
     }
+    let uses_arena = fields.iter().any(|(_, _, value)| value.uses_arena());
+    let oxel_arena = owned::parameter(uses_arena, false);
+    let rust_arena = owned::parameter(uses_arena, true);
     writeln!(output, "struct {name} {{").unwrap();
     for (field, _, value) in &fields {
         writeln!(output, "    {field}: {},", value.public).unwrap();
@@ -178,7 +184,7 @@ pub(super) fn get_record(
     }
     writeln!(
         output,
-        "}}\nfn {encode}(value: {name}) -> {wire} {{\n    {wire} {{"
+        "}}\nfn {encode}(value: {name}{oxel_arena}) -> {wire} {{\n    {wire} {{"
     )
     .unwrap();
     if fields.is_empty() {
@@ -194,7 +200,7 @@ pub(super) fn get_record(
     }
     writeln!(
         output,
-        "    }}\n}}\nfn {decode}(value: {wire}) -> {name} {{\n    {name} {{"
+        "    }}\n}}\nfn {decode}(value: {wire}{oxel_arena}) -> {name} {{\n    {name} {{"
     )
     .unwrap();
     for (field, _, value) in &fields {
@@ -217,7 +223,7 @@ pub(super) fn get_record(
         writeln!(out, "        {field}: {},", value.rust_wire).unwrap();
     }
     let rust_arg = if fields.is_empty() { "_value" } else { "value" };
-    writeln!(out, "    }}\n    #[allow(dead_code)]\n    impl {wire} {{\n        fn encode({rust_arg}: {rust}) -> Self {{\n            Self {{").unwrap();
+    writeln!(out, "    }}\n    #[allow(dead_code)]\n    impl {wire} {{\n        fn encode({rust_arg}: {rust}{rust_arena}) -> Self {{\n            Self {{").unwrap();
     if fields.is_empty() {
         writeln!(out, "                padding: 0,").unwrap();
     }
@@ -231,7 +237,7 @@ pub(super) fn get_record(
     }
     writeln!(
         out,
-        "            }}\n        }}\n        fn decode(self) -> {rust} {{"
+        "            }}\n        }}\n        fn decode(self{rust_arena}) -> {rust} {{"
     )
     .unwrap();
     let decoded = fields
@@ -264,7 +270,7 @@ pub(super) fn get_record(
         format!("{wire} {{ {} }}", entries.join(", "))
     };
     let zero = emit_zero(output, &name, &wire, &zero);
-    let value = Value::aggregate(&name, name.clone(), rust.to_owned(), zero);
+    let value = Value::aggregate(&name, name.clone(), rust.to_owned(), zero, uses_arena);
     bridge.values.insert(rust.to_owned(), value.clone());
     Ok(value)
 }
