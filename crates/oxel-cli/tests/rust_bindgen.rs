@@ -278,3 +278,61 @@ fn calls_generated_bindings_in_a_rust_cdylib() {
         ["30", "29", "42", "6", "-1"]
     );
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn maps_a_rust_tagged_result_to_oxel() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::write(
+        root.join("abi.rs"),
+        r#"
+#[repr(C, u32)]
+pub enum Response {
+    Ok(u32),
+    Err(i32),
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn probe(code: i32) -> Response {
+    if code < 0 { Response::Err(code) } else { Response::Ok(u32::MAX) }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.oxel"),
+        r#"
+fn forward(code: i32) -> Result<u32, i32> {
+    let payload = probe(code)?;
+    Result.Ok(payload)
+}
+
+fn main() {
+    match forward(0) {
+        Ok(value) => assert(value == 4294967295 as u32),
+        Err(_) => assert(false),
+    }
+    match forward(-17) {
+        Ok(_) => assert(false),
+        Err(error) => assert(error == -17),
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("oxel.toml"),
+        "[package]\nname = 'probe'\nsources = ['main.oxel', 'ffi.oxel']\nnative_libraries = ['libprobe.so']\n",
+    )
+    .unwrap();
+    success(Command::new("rustc").current_dir(root).args([
+        "--edition=2024",
+        "--crate-type=cdylib",
+        "abi.rs",
+        "-o",
+        "libprobe.so",
+    ]));
+    success(oxel(root).args(["bindgen", "abi.rs", "--library", "probe", "-o", "ffi.oxel"]));
+    success(oxel(root).args(["run", "--manifest-path", "oxel.toml"]));
+}

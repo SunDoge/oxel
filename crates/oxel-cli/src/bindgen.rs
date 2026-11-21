@@ -133,6 +133,15 @@ fn generate(rust: &str, library: &str) -> syn::Result<String> {
 
     let mut types = NativeTypes {
         definitions,
+        result_names: HashSet::new(),
+        result_enums: file
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Enum(item) => Some((item.ident.unraw().to_string(), item)),
+                _ => None,
+            })
+            .collect(),
         aliases: file
             .items
             .iter()
@@ -190,6 +199,12 @@ fn generate(rust: &str, library: &str) -> syn::Result<String> {
             annotations,
             &mut types,
         )?;
+    }
+    if let Some(name) = types.result_names.intersection(&names).min() {
+        return Err(syn::Error::new(
+            RustSpan::call_site(),
+            format!("'{name}' conflicts with a generated native Result import"),
+        ));
     }
     if functions.is_empty() {
         return Err(syn::Error::new(
@@ -388,6 +403,8 @@ impl Annotations {
 
 struct NativeTypes<'rust> {
     definitions: HashMap<String, &'rust ItemStruct>,
+    result_names: HashSet<String>,
+    result_enums: HashMap<String, &'rust syn::ItemEnum>,
     aliases: HashMap<String, &'rust syn::ItemType>,
     used: HashSet<String>,
     pending: Vec<String>,
@@ -662,6 +679,20 @@ fn write_function(
             "binding exports require a public nongeneric, nonvariadic extern \"C\" function",
         ));
     }
+    if let ReturnType::Type(_, ty) = &sig.output
+        && let Some(enum_name) = simple_type(ty)
+        && let Some(item) = types.result_enums.get(&enum_name).copied()
+    {
+        return write_result_function(
+            output,
+            function,
+            (name, symbol),
+            library,
+            annotations,
+            types,
+            item,
+        );
+    }
     write!(output, "extern \"C\" fn {name}(").unwrap();
     let mut inputs = sig.inputs.iter();
     let mut separator = "";
@@ -721,6 +752,102 @@ fn write_function(
         write!(output, " as {}", string_literal(symbol)).unwrap();
     }
     output.push_str(";\n");
+    Ok(())
+}
+
+fn write_result_function(
+    output: &mut String,
+    function: &ItemFn,
+    (name, symbol): (&str, &str),
+    library: &str,
+    annotations: Annotations,
+    types: &mut NativeTypes<'_>,
+    item: &syn::ItemEnum,
+) -> syn::Result<()> {
+    check_attributes(&item.attrs, &["repr", "derive"])?;
+    let reprs = item
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("repr"))
+        .map(|attr| {
+            attr.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
+            )
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+    let reprs: Vec<_> = reprs.iter().flatten().collect();
+    let invalid = || {
+        syn::Error::new(
+            item.span(),
+            "a native Result return requires #[repr(C, u32)] enum with Ok(i32 or u32), Err(i32 or u32) in that order and implicit tags",
+        )
+    };
+    if !item.generics.params.is_empty()
+        || reprs.len() != 2
+        || !reprs.iter().any(|ident| *ident == "C")
+        || !reprs.iter().any(|ident| *ident == "u32")
+        || item.variants.len() != 2
+    {
+        return Err(invalid());
+    }
+    let mut payloads = Vec::new();
+    for (variant, expected) in item.variants.iter().zip(["Ok", "Err"]) {
+        check_attributes(&variant.attrs, &[])?;
+        let Fields::Unnamed(fields) = &variant.fields else {
+            return Err(invalid());
+        };
+        if variant.ident != expected || variant.discriminant.is_some() || fields.unnamed.len() != 1
+        {
+            return Err(invalid());
+        }
+        let field = &fields.unnamed[0];
+        check_attributes(&field.attrs, &[])?;
+        let ty = simple_type(&field.ty)
+            .filter(|ty| matches!(ty.as_str(), "i32" | "u32"))
+            .ok_or_else(invalid)?;
+        payloads.push(ty);
+    }
+    if !annotations.parameters.is_empty() {
+        return Err(syn::Error::new(
+            function.sig.span(),
+            "native Result wrappers currently take only unannotated by-value parameters",
+        ));
+    }
+    let raw = format!("__oxel_native_{name}");
+    let wire = format!("__oxel_result_{name}");
+    for generated in [&raw, &wire] {
+        if types.definitions.contains_key(generated)
+            || !types.result_names.insert(generated.clone())
+        {
+            return Err(syn::Error::new(
+                function.sig.span(),
+                format!("'{generated}' conflicts with a generated native Result binding"),
+            ));
+        }
+    }
+    let mut parameters = Vec::new();
+    let mut arguments = Vec::new();
+    for input in &function.sig.inputs {
+        let (name, ty) = named_parameter(input)?;
+        check_name(&name, input.span())?;
+        parameters.push(format!("{name}: {}", types.by_value(ty)?));
+        arguments.push(name);
+    }
+    let parameters = parameters.join(", ");
+    let arguments = arguments.join(", ");
+    let symbol = string_literal(symbol);
+    let ok = &payloads[0];
+    let err = &payloads[1];
+    let decode = |ty: &str| match ty {
+        "i32" => {
+            "if __oxel_value.payload <= 2147483647 { __oxel_value.payload as i32 } else { ((__oxel_value.payload as i64) - (4294967296 as i64)) as i32 }"
+        }
+        _ => "__oxel_value.payload",
+    };
+    let ok_value = decode(ok);
+    let err_value = decode(err);
+    // Both permitted payloads share the same 32-bit integer ABI layout.
+    writeln!(output, "struct {wire} {{ tag: u32, payload: u32 }}\nextern \"C\" fn {raw}({parameters}) -> {wire} = {library} as {symbol};\nfn {name}({parameters}) -> Result<{ok}, {err}> {{\n    let __oxel_value = {raw}({arguments});\n    assert(__oxel_value.tag <= 1);\n    if __oxel_value.tag == 0 {{\n        Result.Ok({ok_value})\n    }} else {{\n        Result.Err({err_value})\n    }}\n}}\n").unwrap();
     Ok(())
 }
 

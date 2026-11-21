@@ -188,6 +188,23 @@ Run `oxel bindgen path/to/abi.rs --library my_library -o path/to/library.ffi.oxe
 
 Use top-level `pub extern "C"` functions with `#[unsafe(no_mangle)]` or `#[unsafe(export_name = "...")]`. Fixed-width numbers, native-sized numbers (`isize` as `nint`, `usize` as `nuint`), and nonempty, nongeneric `#[repr(C)]` structs with named ABI fields in the same file map to Oxel types. Use explicit Rust imports and keep the ABI type declarations in that file. Supported raw pointer fields are emitted as `nint`. Conditional declarations, macro-generated exports, packed or custom-aligned structs, and general type aliases require a separate ABI declaration.
 
+A Rust export can return a tagged result declared in the same file. Give the enum `#[repr(C, u32)]` and declare `Ok` and `Err` in that order with implicit tags. Each variant must contain one `i32` or `u32`. The generated wrapper returns the corresponding Oxel `Result`, which works with `match` and `?`.
+
+```rust
+#[repr(C, u32)]
+pub enum ReadResult {
+    Ok(u32),
+    Err(i32),
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn read_count(count: i32) -> ReadResult {
+    if count < 0 { ReadResult::Err(count) } else { ReadResult::Ok(count as u32) }
+}
+```
+
+The generated Oxel signature is `fn read_count(count: i32) -> Result<u32, i32>`. These wrappers currently take unannotated by-value parameters. Rust's standard `Result<T, E>` has no C ABI layout guarantee. Convert it into the declared ABI enum at the Rust export boundary.
+
 Use Rust doc attributes on an exported function to describe how Oxel should pass a pointer or name the binding. These attributes compile with ordinary Rust. A doc comment such as `/// oxel: out result` has the same effect.
 
 | Rust attribute | Generated binding |
