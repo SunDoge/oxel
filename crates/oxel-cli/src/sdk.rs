@@ -305,18 +305,19 @@ impl SdkProject {
         (manifest, selected): (&Path, Option<&(String, String)>),
         name: &str,
         packages: &BTreeMap<String, String>,
-        native: bool,
+        static_libraries: Option<&[crate::StaticLibrary]>,
         mode: LockMode,
         references_framework: Framework,
         kind: AssemblyKind,
     ) -> SdkResult<Self> {
+        let native = static_libraries.is_some();
         let project = manifest::directory(manifest);
         let ((sdk, framework), sdk_path) = match selected {
             Some(selection) => (selection.clone(), None),
             None if native && mode != LockMode::Refresh => run_version(project)?,
             None => (version(project)?, None),
         };
-        let xml = project_xml(
+        let mut xml = project_xml(
             name,
             &framework,
             native,
@@ -324,6 +325,9 @@ impl SdkProject {
             kind,
             references_framework,
         );
+        if let Some(libraries) = static_libraries.filter(|_| mode != LockMode::Refresh) {
+            add_native_archives(&mut xml, libraries)?;
+        }
         // Keep the staging project beneath the manifest to pick up the normal
         // NuGet.Config hierarchy, including project-relative package feeds.
         let cached = native && mode != LockMode::Refresh;
@@ -748,6 +752,58 @@ pub(super) fn project_xml(
     )
 }
 
+pub(super) fn add_native_archives(
+    xml: &mut String,
+    libraries: &[crate::StaticLibrary],
+) -> io::Result<()> {
+    use std::fmt::Write as _;
+    if libraries.is_empty() {
+        return Ok(());
+    }
+    let mut items = String::from("  <ItemGroup>\n");
+    let mut seen = std::collections::HashSet::new();
+    for library in libraries {
+        writeln!(
+            items,
+            r#"    <DirectPInvoke Include="{}" />"#,
+            library.module
+        )
+        .unwrap();
+        for archive in &library.archives {
+            let path = fs::canonicalize(archive).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "could not resolve static archive '{}': {error}",
+                        archive.display()
+                    ),
+                )
+            })?;
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let escaped = msbuild_text(path.to_str().ok_or_else(|| {
+                io::Error::other(format!(
+                    "static archive path is not UTF-8: '{}'",
+                    path.display()
+                ))
+            })?);
+            // Include archive contents in the staging project identity. A
+            // replaced archive must invalidate both ILC and the output cache.
+            let hash = crate::run_cache::file_digest(&path)?;
+            writeln!(
+                items,
+                r#"    <NativeLibrary Include="{escaped}" /> <!-- {hash} -->"#
+            )
+            .unwrap();
+        }
+    }
+    items.push_str("  </ItemGroup>\n");
+    let end = xml.rfind("</Project>").expect("generated SDK project");
+    xml.insert_str(end, &items);
+    Ok(())
+}
+
 fn msbuild_text(value: &str) -> String {
     use std::fmt::Write as _;
     let mut escaped = String::new();
@@ -759,6 +815,7 @@ fn msbuild_text(value: &str) -> String {
             '&' => escaped.push_str("&amp;"),
             '<' => escaped.push_str("&lt;"),
             '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
             _ => escaped.push(ch),
         }
     }

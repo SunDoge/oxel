@@ -12,6 +12,11 @@ pub(super) struct NativeLibrary {
     pub name: String,
 }
 
+pub(super) struct StaticLibrary {
+    pub module: String,
+    pub archives: Vec<PathBuf>,
+}
+
 pub(super) fn copy_libraries(folder: &Path, libraries: &[NativeLibrary]) -> io::Result<()> {
     install_libraries(folder, libraries, |library, destination| {
         fs::copy(&library.path, destination).map(|_| ())

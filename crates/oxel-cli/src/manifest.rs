@@ -14,7 +14,7 @@ use toml::Spanned;
 
 use crate::{
     diagnostics::Format,
-    native_assets::NativeLibrary,
+    native_assets::{NativeLibrary, StaticLibrary},
     sdk::{ASP_NET_CORE_NAME, CORE_NAME, Framework},
 };
 
@@ -28,6 +28,8 @@ pub(super) struct Manifest {
     pub test_sources: Vec<PathBuf>,
     pub references: Vec<PathBuf>,
     pub native_libraries: Vec<NativeLibrary>,
+    pub aot_dynamic_libraries: Vec<NativeLibrary>,
+    pub static_libraries: Vec<StaticLibrary>,
     pub nuget: BTreeMap<String, String>,
     pub framework: Framework,
 }
@@ -38,6 +40,16 @@ struct Document {
     package: Package,
     #[serde(default)]
     nuget: BTreeMap<String, Spanned<String>>,
+    #[serde(default)]
+    native: BTreeMap<String, NativeModule>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeModule {
+    dynamic: Option<Spanned<PathBuf>>,
+    #[serde(default, rename = "static")]
+    archives: Vec<Spanned<PathBuf>>,
 }
 
 #[derive(Deserialize)]
@@ -74,10 +86,13 @@ impl Manifest {
     }
 
     fn parse(source: &str, directory: &Path) -> Result<Self, Diagnostic> {
-        let Document { package, nuget } =
-            toml::from_str(source).map_err(|error: toml::de::Error| {
-                invalid(error.span().unwrap_or_default(), error.message())
-            })?;
+        let Document {
+            package,
+            nuget,
+            native,
+        } = toml::from_str(source).map_err(|error: toml::de::Error| {
+            invalid(error.span().unwrap_or_default(), error.message())
+        })?;
         let kind = match &package.kind {
             None => AssemblyKind::Executable,
             Some(kind) => match kind.get_ref().as_str() {
@@ -145,6 +160,58 @@ impl Manifest {
                 }
             }
         }
+        let mut dynamic = package.native_libraries;
+        let mut aot_dynamic = dynamic.clone();
+        let mut static_libraries = Vec::new();
+        for (module, entry) in native {
+            let span = entry
+                .dynamic
+                .as_ref()
+                .map(Spanned::span)
+                .or_else(|| entry.archives.first().map(Spanned::span))
+                .unwrap_or_default();
+            if module.is_empty()
+                || !module
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'-' | b'.'))
+            {
+                return Err(invalid(
+                    span,
+                    format!("invalid native module name '{module}'"),
+                ));
+            }
+            if entry.dynamic.is_none() && entry.archives.is_empty() {
+                return Err(invalid(
+                    span,
+                    format!("native module '{module}' needs a dynamic library or static archives"),
+                ));
+            }
+            if let Some(library) = entry.dynamic {
+                if entry.archives.is_empty() {
+                    aot_dynamic.push(library.clone());
+                }
+                dynamic.push(library);
+            }
+            if !entry.archives.is_empty() {
+                let archives = entry
+                    .archives
+                    .into_iter()
+                    .map(|path| {
+                        if !matches!(
+                            path.get_ref().extension().and_then(|ext| ext.to_str()),
+                            Some("a" | "lib")
+                        ) {
+                            return Err(invalid(
+                                path.span(),
+                                "static native libraries must be .a or .lib archives",
+                            ));
+                        }
+                        Ok(directory.join(path.into_inner()))
+                    })
+                    .collect::<Result<_, _>>()?;
+                static_libraries.push(StaticLibrary { module, archives });
+            }
+        }
         Ok(Self {
             content_hash: blake3::hash(source.as_bytes()),
             name: package.name.into_inner(),
@@ -157,7 +224,9 @@ impl Manifest {
                 "reference",
                 &mut HashSet::new(),
             )?,
-            native_libraries: native_libraries(directory, package.native_libraries)?,
+            native_libraries: native_libraries(directory, dynamic)?,
+            aot_dynamic_libraries: native_libraries(directory, aot_dynamic)?,
+            static_libraries,
             nuget: packages(nuget)?,
             framework,
         })

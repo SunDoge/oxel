@@ -161,7 +161,7 @@ fn resolve_references(
                 (path, None),
                 &project.name,
                 &project.nuget,
-                false,
+                None,
                 mode,
                 project.framework,
                 project.kind,
@@ -182,6 +182,8 @@ fn resolve_references(
         name: &project.name,
         kind: project.kind,
         native_libraries: &project.native_libraries,
+        aot_dynamic_libraries: &project.aot_dynamic_libraries,
+        static_libraries: &project.static_libraries,
     };
     load_references(
         &project.references,

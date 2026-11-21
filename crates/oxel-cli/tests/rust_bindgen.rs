@@ -520,3 +520,67 @@ fn main() {
     ]));
     success(oxel(root).args(["run", "--manifest-path", "oxel.toml"]));
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires the .NET Native AOT linker toolchain"]
+fn runs_the_same_rust_binding_with_jit_and_static_aot() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let abi = |amount| {
+        format!(
+            r#"
+#[unsafe(no_mangle)]
+pub extern "C" fn amount() -> i32 {{ {amount} }}
+"#
+        )
+    };
+    fs::write(root.join("abi.rs"), abi(30)).unwrap();
+    fs::write(
+        root.join("main.oxel"),
+        "fn main() { System.Console.WriteLine(amount()); }\n",
+    )
+    .unwrap();
+    let manifest = r#"
+[package]
+name = "probe"
+sources = ["main.oxel", "ffi.oxel"]
+
+[native.amount]
+dynamic = "libamount.so"
+static = ["libamount.a"]
+"#;
+    fs::write(root.join("oxel.toml"), manifest).unwrap();
+    success(oxel(root).args(["bindgen", "abi.rs", "--library", "amount", "-o", "ffi.oxel"]));
+    let build = |crate_type: &str, target: &str| {
+        success(Command::new("rustc").current_dir(root).args([
+            "--edition=2024",
+            "--crate-type",
+            crate_type,
+            "abi.rs",
+            "-o",
+            target,
+        ]))
+    };
+    build("cdylib", "libamount.so");
+    assert_eq!(success(oxel(root).arg("run")), b"30\n");
+    build("staticlib", "libamount.a");
+    fs::remove_file(root.join("libamount.so")).unwrap();
+    let publish = || {
+        let artifact = String::from_utf8(success(oxel(root).arg("publish"))).unwrap();
+        let artifact = root.join(artifact.trim());
+        assert!(!artifact.with_file_name("libamount.so").exists());
+        success(&mut Command::new(artifact))
+    };
+    assert_eq!(publish(), b"30\n");
+    assert_eq!(publish(), b"30\n");
+    fs::write(root.join("abi.rs"), abi(42)).unwrap();
+    build("staticlib", "libamount.a");
+    assert_eq!(publish(), b"42\n");
+    fs::write(
+        root.join("oxel.toml"),
+        manifest.replace("name = \"probe\"", "name = \"probe\"\nframework = true"),
+    )
+    .unwrap();
+    assert_eq!(publish(), b"42\n");
+}

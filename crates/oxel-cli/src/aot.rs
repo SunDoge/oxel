@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    Dependency, NativeLibrary, artifact_directory, copy_libraries,
+    Dependency, NativeLibrary, StaticLibrary, artifact_directory, copy_libraries,
     run_cache::{config_files, field, file_digest, hash_config, hash_environment, hash_file},
     sdk, write_dependencies, write_file,
 };
@@ -160,6 +160,7 @@ pub(super) fn publish(
     bytes: &[u8],
     dependencies: &[Dependency],
     libraries: &[NativeLibrary],
+    static_libraries: &[StaticLibrary],
 ) -> PublishResult<PathBuf> {
     let ((sdk_version, framework), sdk_path) = sdk::run_version(project)?;
     // Use a portable SDK filename while preserving the application's original
@@ -172,7 +173,7 @@ pub(super) fn publish(
                 .any(|dependency| dependency.name.eq_ignore_ascii_case(candidate))
         })
         .expect("a staging name outside the dependency set");
-    let xml = sdk::project_xml(
+    let mut xml = sdk::project_xml(
         &project_name,
         &framework,
         true,
@@ -180,6 +181,7 @@ pub(super) fn publish(
         oxel::AssemblyKind::Executable,
         sdk::Framework::None,
     );
+    sdk::add_native_archives(&mut xml, static_libraries)?;
     let cache = if standalone_cache_compatible(project).unwrap_or(false) {
         Cache::open(
             project,

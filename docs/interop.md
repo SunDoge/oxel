@@ -182,6 +182,16 @@ The example's `[package]` sets `native_libraries = ["target/liboxel_math.so"]`. 
 
 Both executions print the same results for numeric values, structs, pointer updates and UTF‑8 string byte counts. The platform loader finds the packaged library beside the output. Keep the output directory together when deploying the program. `native_libraries` accepts prebuilt files for the target platform. [Default probing](https://learn.microsoft.com/en-us/dotnet/core/dependency-loading/default-probing) · [Native AOT library search](https://learn.microsoft.com/en-us/dotnet/core/compatibility/interop/10.0/native-library-search)
 
+To share a binding between JIT and static Native AOT, configure both artifacts under its import name in `oxel.toml`.
+
+```toml
+[native.my_library]
+dynamic = "target/release/libmy_library.so"
+static = ["target/release/libmy_library.a"]
+```
+
+Set the Rust library's `crate-type = ["cdylib", "staticlib"]` and build it for the host. Use `--library my_library` with `oxel bindgen`. `oxel run` and `oxel compile` pick the dynamic library. `oxel publish` resolves the same P/Invoke imports directly against the listed archives and leaves the paired dynamic library out of the bundle. On Windows, list the Rust static `.lib` and use the corresponding dynamic `.dll`. Paths are relative to the manifest. Include any required transitive static archives in link order. System libraries may still be dynamic. [Native AOT direct calls and linking](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/interop)
+
 ### Generate bindings from Rust
 
 Run `oxel bindgen path/to/abi.rs --library my_library -o path/to/library.ffi.oxel` to generate Oxel source from a single Rust ABI file. The library name is the name that CoreCLR or Native AOT resolves when the generated code makes a call. Omit `-o` to write the bindings to standard output. Add the generated file to the application's `sources` and package the Rust `cdylib` with `native_libraries`.

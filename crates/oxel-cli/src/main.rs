@@ -22,7 +22,7 @@ use std::{
 
 use arguments::{Action, Options, usage_error};
 use diagnostics::Format;
-use native_assets::{NativeLibrary, copy_libraries};
+use native_assets::{NativeLibrary, StaticLibrary, copy_libraries};
 use oxel::{AssemblyKind, References, TestOptions};
 
 const RUNTIME_CONFIG: &str = r#"{
@@ -131,6 +131,8 @@ fn cli(run: &mut Run) -> ExitCode {
             manifest.name,
             manifest.kind,
             manifest.native_libraries,
+            manifest.aot_dynamic_libraries,
+            manifest.static_libraries,
         ))
     } else {
         None
@@ -138,14 +140,16 @@ fn cli(run: &mut Run) -> ExitCode {
     if let Action::Fmt { check } = action {
         return fmt::run(&sources, check, format);
     }
-    let package = package
-        .as_ref()
-        .map(|(path, name, kind, libraries)| Package {
+    let package = package.as_ref().map(
+        |(path, name, kind, libraries, aot_dynamic, static_libraries)| Package {
             manifest: path,
             name,
             kind: *kind,
             native_libraries: libraries,
-        });
+            aot_dynamic_libraries: aot_dynamic,
+            static_libraries,
+        },
+    );
     let kind = package.map_or(AssemblyKind::Executable, |package| package.kind);
     if kind == AssemblyKind::Library && (native || matches!(action, Action::Run)) {
         return usage_error(
@@ -241,7 +245,7 @@ fn cli(run: &mut Run) -> ExitCode {
                     (path, selected_sdk.as_ref()),
                     name,
                     &nuget,
-                    native,
+                    native.then_some(package.map_or(&[], |package| package.static_libraries)),
                     lock_mode,
                     framework,
                     runtime_kind,
@@ -315,6 +319,8 @@ struct Package<'a> {
     name: &'a str,
     kind: AssemblyKind,
     native_libraries: &'a [NativeLibrary],
+    aot_dynamic_libraries: &'a [NativeLibrary],
+    static_libraries: &'a [StaticLibrary],
 }
 
 struct Dependency {
@@ -440,7 +446,13 @@ fn execute(
         return run_dll(origin, &dll, format, application);
     }
 
-    let libraries = package.map_or(&[][..], |package| package.native_libraries);
+    let libraries = package.map_or(&[][..], |package| {
+        if matches!(action, Action::Publish) {
+            package.aot_dynamic_libraries
+        } else {
+            package.native_libraries
+        }
+    });
     if let Some(restored) = restored.and_then(sdk::Resolution::project) {
         let output = match restored.build(name, &bytes, &dependencies) {
             Ok(output) => output,
@@ -506,7 +518,15 @@ fn execute(
     }
 
     if matches!(action, Action::Publish) {
-        return match aot::publish(directory, name, &bytes, &dependencies, libraries) {
+        let static_libraries = package.map_or(&[][..], |package| package.static_libraries);
+        return match aot::publish(
+            directory,
+            name,
+            &bytes,
+            &dependencies,
+            libraries,
+            static_libraries,
+        ) {
             Ok(executable) => {
                 println!("{}", executable.display());
                 ExitCode::SUCCESS
