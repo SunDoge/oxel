@@ -188,7 +188,9 @@ Run `oxel bindgen path/to/abi.rs --library my_library -o path/to/library.ffi.oxe
 
 Use top-level `pub extern "C"` functions with `#[unsafe(no_mangle)]` or `#[unsafe(export_name = "...")]`. Fixed-width numbers, native-sized numbers (`isize` as `nint`, `usize` as `nuint`), and nonempty, nongeneric `#[repr(C)]` structs with named ABI fields in the same file map to Oxel types. Use explicit Rust imports and keep the ABI type declarations in that file. Supported raw pointer fields are emitted as `nint`. Conditional declarations, macro-generated exports, packed or custom-aligned structs, and general type aliases require a separate ABI declaration.
 
-A Rust export can return a tagged result declared in the same file. Give the enum `#[repr(C, u32)]` and declare `Ok` and `Err` in that order with implicit tags. Each variant must contain one `i32` or `u32`. The generated wrapper returns the corresponding Oxel `Result`, which works with `match` and `?`.
+A Rust export can return a tagged `#[repr(C, u32)]` enum declared in the same file. Declare variants with implicit tags. Unit variants are supported alongside data-bearing variants. Data-bearing variants must have the same ordered field types so they share a C payload layout, including nested `#[repr(C)]` structs. Named Rust variant fields are exposed as positional Oxel payloads. The generated wrapper returns a normal Oxel enum for `match`.
+
+When the enum has exactly `Ok` and `Err` in that order, each with one field, the wrapper returns the corresponding Oxel `Result`, which also works with `?`. The two fields may additionally differ between `i32` and `u32` because those types share a 32-bit integer ABI layout.
 
 ```rust
 #[repr(C, u32)]

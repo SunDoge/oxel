@@ -133,8 +133,9 @@ fn generate(rust: &str, library: &str) -> syn::Result<String> {
 
     let mut types = NativeTypes {
         definitions,
-        result_names: HashSet::new(),
-        result_enums: file
+        generated_names: HashSet::new(),
+        generated_enums: HashSet::new(),
+        enums: file
             .items
             .iter()
             .filter_map(|item| match item {
@@ -200,10 +201,10 @@ fn generate(rust: &str, library: &str) -> syn::Result<String> {
             &mut types,
         )?;
     }
-    if let Some(name) = types.result_names.intersection(&names).min() {
+    if let Some(name) = types.generated_names.intersection(&names).min() {
         return Err(syn::Error::new(
             RustSpan::call_site(),
-            format!("'{name}' conflicts with a generated native Result import"),
+            format!("'{name}' conflicts with a generated native enum binding"),
         ));
     }
     if functions.is_empty() {
@@ -403,8 +404,9 @@ impl Annotations {
 
 struct NativeTypes<'rust> {
     definitions: HashMap<String, &'rust ItemStruct>,
-    result_names: HashSet<String>,
-    result_enums: HashMap<String, &'rust syn::ItemEnum>,
+    generated_names: HashSet<String>,
+    generated_enums: HashSet<String>,
+    enums: HashMap<String, &'rust syn::ItemEnum>,
     aliases: HashMap<String, &'rust syn::ItemType>,
     used: HashSet<String>,
     pending: Vec<String>,
@@ -681,9 +683,9 @@ fn write_function(
     }
     if let ReturnType::Type(_, ty) = &sig.output
         && let Some(enum_name) = simple_type(ty)
-        && let Some(item) = types.result_enums.get(&enum_name).copied()
+        && let Some(item) = types.enums.get(&enum_name).copied()
     {
-        return write_result_function(
+        return write_tagged_function(
             output,
             function,
             (name, symbol),
@@ -755,7 +757,7 @@ fn write_function(
     Ok(())
 }
 
-fn write_result_function(
+fn write_tagged_function(
     output: &mut String,
     function: &ItemFn,
     (name, symbol): (&str, &str),
@@ -779,49 +781,66 @@ fn write_result_function(
     let invalid = || {
         syn::Error::new(
             item.span(),
-            "a native Result return requires #[repr(C, u32)] enum with Ok(i32 or u32), Err(i32 or u32) in that order and implicit tags",
+            "a tagged return requires a nongeneric #[repr(C, u32)] enum with implicit tags and matching payload layouts",
         )
     };
     if !item.generics.params.is_empty()
         || reprs.len() != 2
         || !reprs.iter().any(|ident| *ident == "C")
         || !reprs.iter().any(|ident| *ident == "u32")
-        || item.variants.len() != 2
+        || item.variants.is_empty()
     {
         return Err(invalid());
     }
-    let mut payloads = Vec::new();
-    for (variant, expected) in item.variants.iter().zip(["Ok", "Err"]) {
+    let mut variants = Vec::new();
+    for variant in &item.variants {
         check_attributes(&variant.attrs, &[])?;
-        let Fields::Unnamed(fields) = &variant.fields else {
-            return Err(invalid());
-        };
-        if variant.ident != expected || variant.discriminant.is_some() || fields.unnamed.len() != 1
-        {
+        if variant.discriminant.is_some() {
             return Err(invalid());
         }
-        let field = &fields.unnamed[0];
-        check_attributes(&field.attrs, &[])?;
-        let ty = simple_type(&field.ty)
-            .filter(|ty| matches!(ty.as_str(), "i32" | "u32"))
-            .ok_or_else(invalid)?;
-        payloads.push(ty);
+        let name = variant.ident.unraw().to_string();
+        check_name(&name, variant.ident.span())?;
+        let mut fields = Vec::new();
+        for field in &variant.fields {
+            check_attributes(&field.attrs, &[])?;
+            fields.push(types.by_value(&field.ty)?);
+        }
+        variants.push((name, fields));
+    }
+    let result = matches!(variants.as_slice(), [(ok, a), (err, b)]
+        if ok == "Ok" && err == "Err" && a.len() == 1 && b.len() == 1);
+    let integer_pair = result
+        && variants
+            .iter()
+            .all(|(_, fields)| matches!(fields[0].as_str(), "i32" | "u32"));
+    let payload = variants
+        .iter()
+        .find_map(|(_, fields)| (!fields.is_empty()).then_some(fields))
+        .ok_or_else(invalid)?;
+    if !integer_pair
+        && variants
+            .iter()
+            .any(|(_, fields)| !fields.is_empty() && fields != payload)
+    {
+        return Err(invalid());
     }
     if !annotations.parameters.is_empty() {
         return Err(syn::Error::new(
             function.sig.span(),
-            "native Result wrappers currently take only unannotated by-value parameters",
+            "tagged return wrappers currently take only unannotated by-value parameters",
         ));
     }
     let raw = format!("__oxel_native_{name}");
-    let wire = format!("__oxel_result_{name}");
-    for generated in [&raw, &wire] {
+    let wire = format!("__oxel_tagged_{name}");
+    let body = format!("__oxel_payload_{name}");
+    for generated in [&raw, &wire, &body] {
         if types.definitions.contains_key(generated)
-            || !types.result_names.insert(generated.clone())
+            || types.enums.contains_key(generated)
+            || !types.generated_names.insert(generated.clone())
         {
             return Err(syn::Error::new(
                 function.sig.span(),
-                format!("'{generated}' conflicts with a generated native Result binding"),
+                format!("'{generated}' conflicts with a generated native enum binding"),
             ));
         }
     }
@@ -836,18 +855,75 @@ fn write_result_function(
     let parameters = parameters.join(", ");
     let arguments = arguments.join(", ");
     let symbol = string_literal(symbol);
-    let ok = &payloads[0];
-    let err = &payloads[1];
-    let decode = |ty: &str| match ty {
-        "i32" => {
-            "if __oxel_value.payload <= 2147483647 { __oxel_value.payload as i32 } else { ((__oxel_value.payload as i64) - (4294967296 as i64)) as i32 }"
+    let enum_name = item.ident.unraw().to_string();
+    check_name(&enum_name, item.ident.span())?;
+    let public_type = if result {
+        format!("Result<{}, {}>", variants[0].1[0], variants[1].1[0])
+    } else {
+        if types.generated_enums.insert(enum_name.clone()) {
+            writeln!(output, "enum {enum_name} {{").unwrap();
+            for (variant, fields) in &variants {
+                if fields.is_empty() {
+                    writeln!(output, "    {variant},").unwrap();
+                } else {
+                    writeln!(output, "    {variant}({}),", fields.join(", ")).unwrap();
+                }
+            }
+            writeln!(output, "}}").unwrap();
         }
-        _ => "__oxel_value.payload",
+        enum_name.clone()
     };
-    let ok_value = decode(ok);
-    let err_value = decode(err);
-    // Both permitted payloads share the same 32-bit integer ABI layout.
-    writeln!(output, "struct {wire} {{ tag: u32, payload: u32 }}\nextern \"C\" fn {raw}({parameters}) -> {wire} = {library} as {symbol};\nfn {name}({parameters}) -> Result<{ok}, {err}> {{\n    let __oxel_value = {raw}({arguments});\n    assert(__oxel_value.tag <= 1);\n    if __oxel_value.tag == 0 {{\n        Result.Ok({ok_value})\n    }} else {{\n        Result.Err({err_value})\n    }}\n}}\n").unwrap();
+    // Keep the payload in its own struct so its alignment is applied after
+    // the tag, including when its first field has a smaller alignment.
+    let carrier = if integer_pair {
+        "u32".to_owned()
+    } else {
+        writeln!(output, "struct {body} {{").unwrap();
+        for (index, ty) in payload.iter().enumerate() {
+            writeln!(output, "    field_{index}: {ty},").unwrap();
+        }
+        writeln!(output, "}}").unwrap();
+        body
+    };
+    writeln!(output, "struct {wire} {{ tag: u32, payload: {carrier} }}").unwrap();
+    writeln!(
+        output,
+        r#"extern "C" fn {raw}({parameters}) -> {wire} = {library} as {symbol};"#
+    )
+    .unwrap();
+    writeln!(output, "fn {name}({parameters}) -> {public_type} {{").unwrap();
+    writeln!(output, "    let __oxel_value = {raw}({arguments});").unwrap();
+    writeln!(output, "    assert(__oxel_value.tag < {});", variants.len()).unwrap();
+    let constructor_type = if result { "Result" } else { &enum_name };
+    writeln!(output, "    match __oxel_value.tag {{").unwrap();
+    for (tag, (variant, fields)) in variants.iter().enumerate() {
+        let pattern = if tag + 1 == variants.len() {
+            "_".to_owned()
+        } else {
+            tag.to_string()
+        };
+        write!(output, "        {pattern} => {constructor_type}.{variant}").unwrap();
+        if !fields.is_empty() {
+            let values = if integer_pair {
+                // Oxel's numeric casts are checked. Decode the signed payload
+                // without performing an out-of-range unsigned-to-signed cast.
+                if fields[0] == "i32" {
+                    "if __oxel_value.payload <= 2147483647 { __oxel_value.payload as i32 } else { ((__oxel_value.payload as i64) - (4294967296 as i64)) as i32 }".to_owned()
+                } else {
+                    "__oxel_value.payload".to_owned()
+                }
+            } else {
+                (0..fields.len())
+                    .map(|index| format!("__oxel_value.payload.field_{index}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            write!(output, "({values})").unwrap();
+        }
+        writeln!(output, ",").unwrap();
+    }
+    writeln!(output, "    }}").unwrap();
+    writeln!(output, "}}\n").unwrap();
     Ok(())
 }
 

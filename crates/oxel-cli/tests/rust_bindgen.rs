@@ -79,6 +79,10 @@ fn reports_unsupported_abi_and_preserves_the_previous_output() {
 
     for (abi, message) in [
         (
+            "#[repr(C, u32)]\npub enum Shape { A(f32), B(u32) }\n#[unsafe(no_mangle)]\npub extern \"C\" fn run() -> Shape { Shape::A(1.0) }",
+            "matching payload layouts",
+        ),
+        (
             "#[unsafe(no_mangle)]\npub extern \"C\" fn run(ptr: *mut i32) {}",
             "pointer parameter needs an explicit",
         ),
@@ -281,7 +285,7 @@ fn calls_generated_bindings_in_a_rust_cdylib() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn maps_a_rust_tagged_result_to_oxel() {
+fn maps_rust_tagged_enums_and_results_to_oxel() {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
     fs::write(
@@ -297,6 +301,43 @@ pub enum Response {
 pub extern "C" fn probe(code: i32) -> Response {
     if code < 0 { Response::Err(code) } else { Response::Ok(u32::MAX) }
 }
+
+#[repr(C)]
+pub struct Bounds { pub min: i64, pub max: i64 }
+
+#[repr(C, u32)]
+pub enum Event {
+    Missing,
+    New { channel: u8, bounds: Bounds },
+    Updated(u8, Bounds),
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn event(kind: u32) -> Event {
+    let bounds = Bounds { min: -87, max: 127 };
+    match kind {
+        1 => Event::New { channel: 12, bounds },
+        2 => Event::Updated(18, bounds),
+        _ => Event::Missing,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn latest_event() -> Event {
+    event(2)
+}
+
+#[repr(C, u32)]
+pub enum BoundsResult { Ok(Bounds), Err(Bounds) }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bounds_result(ok: u32) -> BoundsResult {
+    if ok == 1 {
+        BoundsResult::Ok(Bounds { min: 5, max: 10 })
+    } else {
+        BoundsResult::Err(Bounds { min: -5, max: -1 })
+    }
+}
 "#,
     )
     .unwrap();
@@ -309,6 +350,32 @@ fn forward(code: i32) -> Result<u32, i32> {
 }
 
 fn main() {
+    match event(0) {
+        Missing => {},
+        _ => assert(false),
+    }
+    match event(1) {
+        New(channel, bounds) => {
+            assert(channel == 12);
+            assert(bounds.min == -87);
+        },
+        _ => assert(false),
+    }
+    match latest_event() {
+        Updated(channel, bounds) => {
+            assert(channel == 18);
+            assert(bounds.max == 127);
+        },
+        _ => assert(false),
+    }
+    match bounds_result(1) {
+        Ok(bounds) => assert(bounds.max == 10),
+        Err(_) => assert(false),
+    }
+    match bounds_result(0) {
+        Err(bounds) => assert(bounds.min == -5),
+        Ok(_) => assert(false),
+    }
     match forward(0) {
         Ok(value) => assert(value == 4294967295 as u32),
         Err(_) => assert(false),
