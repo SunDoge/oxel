@@ -1,0 +1,15 @@
+use Net::Http::{client, get_text};
+use System::TimeSpan;
+use System.Threading::CancellationTokenSource;
+
+async fn main(args: string[]) {
+    if args.Length != 1 {
+        System.Console.WriteLine("usage: http-client URL");
+        return;
+    }
+    using transport = client(TimeSpan.FromSeconds(10.0)) {
+        using deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15.0)) {
+            System.Console.WriteLine(get_text(transport, args[0], deadline.Token).await);
+        }
+    }
+}

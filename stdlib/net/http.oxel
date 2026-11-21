@@ -1,0 +1,38 @@
+namespace Net.Http;
+
+use System::TimeSpan;
+use System.IO::Stream;
+use System.Net.Http::{HttpClient, HttpCompletionOption, HttpMethod, HttpRequestMessage, HttpResponseMessage, StringContent};
+use System.Text::Encoding;
+use System.Threading::CancellationToken;
+
+fn client(timeout: TimeSpan) -> HttpClient {
+    let transport = new HttpClient();
+    transport.Timeout = timeout;
+    transport
+}
+
+async fn send(transport: HttpClient, request: HttpRequestMessage, token: CancellationToken) -> HttpResponseMessage {
+    transport.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).await
+}
+
+async fn get(transport: HttpClient, url: string, token: CancellationToken) -> HttpResponseMessage {
+    using request = new HttpRequestMessage(HttpMethod.Get, url) {
+        return send(transport, request, token).await;
+    }
+}
+
+async fn post_json(transport: HttpClient, url: string, json: string, token: CancellationToken) -> HttpResponseMessage {
+    using request = new HttpRequestMessage(HttpMethod.Post, url) {
+        request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        return send(transport, request, token).await;
+    }
+}
+
+async fn get_text(transport: HttpClient, url: string, token: CancellationToken) -> string {
+    transport.GetStringAsync(url, token).await
+}
+
+async fn stream(response: HttpResponseMessage, token: CancellationToken) -> Stream {
+    response.Content.ReadAsStreamAsync(token).await
+}

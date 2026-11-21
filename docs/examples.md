@@ -19,6 +19,16 @@ cargo test --locked --test onnx -- --ignored
 
 Regenerate the fixture with `uv run --no-project --python 3.12 --with onnx==1.19.1 python examples/onnx_inference/generate_model.py`.
 
+## HTTP client
+
+Add [the HTTP client module](../stdlib/net/http.oxel) to your manifest's `sources` and set `framework = true`. The source ships in the CLI bundle under `stdlib/net/`. Its only framework dependency is the base .NET framework, which provides `HttpClient` and `Stream`.
+
+```sh
+oxel run --manifest-path examples/http_client/oxel.toml -- https://example.com/
+```
+
+Import `client`, `get_text`, `get`, `post_json`, `send`, or `stream` from `Net::Http`. Reuse a client across requests so it keeps its connection pool. `get_text` buffers the response and throws on unsuccessful status codes. `get`, `post_json`, and `send` return after headers, including for non-success HTTP statuses. Use `using` to dispose the response. `stream` opens its body for asynchronous reads. Pass a cancellation token to both the request and body reads when the deadline covers both. [HttpClient lifetime guidelines](https://learn.microsoft.com/en-us/dotnet/fundamentals/networking/http/httpclient-guidelines) · [Streaming timeout semantics](https://learn.microsoft.com/en-us/dotnet/api/system.net.http.httpcompletionoption?view=net-10.0)
+
 ## HTTP server example
 
 The [HTTP server](../examples/http_server.oxel) uses the .NET SDK's framework references and serves one request at a time on the IPv4 loopback address. Start it in one terminal and send requests from another.
