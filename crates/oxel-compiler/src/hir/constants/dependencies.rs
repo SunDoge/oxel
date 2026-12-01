@@ -175,7 +175,8 @@ impl<'src> Walk<'_, 'src> {
             Expression::Unary(_, operand)
             | Expression::Cast(operand, _)
             | Expression::Propagate(operand, _) => self.expression(operand)?,
-            Expression::Binary(_, left, right) => {
+            Expression::Binary(_, _, operands) => {
+                let [left, right] = operands.as_ref();
                 self.expression(left)?;
                 self.expression(right)?;
             }

@@ -148,7 +148,7 @@ impl<'src> Checker<'_, 'src> {
             span,
             &candidates,
             &[],
-            arguments,
+            (arguments, Vec::new()),
             OverloadUse::Indexer(access),
         )?;
         let getter_or_setter = self.require_indexer_accessor(resolved.member, access, span)?;

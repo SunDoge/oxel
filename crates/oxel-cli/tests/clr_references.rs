@@ -4990,3 +4990,59 @@ fn collection_loops_use_typed_interfaces_and_dispose_on_exit() {
         );
     }
 }
+
+#[test]
+fn imported_arithmetic_uses_clr_overloads_and_evaluates_each_operand_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path();
+    let sdk = successful(Command::new("dotnet").arg("--version").output().unwrap());
+    let reference = build_reference_fixture(
+        &cwd.join("fixture"),
+        sdk.split('.').next().unwrap(),
+        "Arithmetic",
+        "1.0.0.0",
+        r#"
+        namespace Algebra;
+        public struct Number {
+            public int Value;
+            public static Number Next(int n) { System.Console.WriteLine(n); return new Number { Value = n }; }
+            public static Number operator *(Number a, float b) => new() { Value = (int)(a.Value * b) };
+            public static Number operator -(float a, Number b) => new() { Value = (int)a - b.Value };
+            public static Number operator +(Number a, Number b) => new() { Value = a.Value + b.Value };
+            public static Number op_Division(Number a, Number b) => a;
+        }
+        "#,
+        None,
+    );
+    fs::write(
+        cwd.join("main.oxel"),
+        r#"
+        use Algebra::Number;
+        fn main() {
+            let n = 20.0 - (Number.Next(2) + Number.Next(3) * 4.0);
+            System.Console.WriteLine(n.Value);
+        }
+    "#,
+    )
+    .unwrap();
+    let run = |action| {
+        Command::new(env!("CARGO_BIN_EXE_oxel"))
+            .current_dir(cwd)
+            .args([action, "main.oxel", "--reference"])
+            .arg(&reference)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(
+        successful(run("run")).lines().collect::<Vec<_>>(),
+        ["2", "3", "6"]
+    );
+    fs::write(
+        cwd.join("main.oxel"),
+        "fn main() { let x = Algebra.Number.Next(1); let bad = x / x; }",
+    )
+    .unwrap();
+    let invalid = run("check");
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("E0302"));
+}

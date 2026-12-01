@@ -1048,7 +1048,7 @@ pub(crate) enum Expression<'src> {
     Using(Box<Using<'src>>),
     Lambda(Box<Lambda<'src>>),
     Unary(Unary, Box<Expr<'src>>),
-    Binary(Binary, Box<Expr<'src>>, Box<Expr<'src>>),
+    Binary(Binary, Span, Box<[Expr<'src>; 2]>),
     Cast(Box<Expr<'src>>, Path<'src>),
     OptionalCast(Box<Expr<'src>>, Path<'src>),
     TypeTest(Box<Expr<'src>>, Path<'src>),
@@ -2323,6 +2323,7 @@ impl<'src> Parser<'src, '_> {
             if tokens == 2 {
                 self.mark_shift();
             }
+            let operator_span = self.current().span;
             self.pos += tokens;
             let right = self.expression_inner(binding + 1, depth + 1, allow_literal)?;
             let tree_depth = 1 + left.depth.max(right.depth);
@@ -2332,7 +2333,7 @@ impl<'src> Parser<'src, '_> {
                 end: right.span.end,
             };
             left = Expr {
-                kind: Expression::Binary(operator, Box::new(left), Box::new(right)),
+                kind: Expression::Binary(operator, operator_span, Box::new([left, right])),
                 span,
                 depth: tree_depth,
             };

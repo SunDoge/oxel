@@ -4544,7 +4544,9 @@ impl<'a, 'src> Checker<'a, 'src> {
             Expression::TypeTest(source, target) => {
                 self.conversion(source, target, true, expr.span)?
             }
-            Expression::Binary(op, left, right) => self.binary(*op, left, right, expected)?,
+            Expression::Binary(op, span, operands) => {
+                self.binary(*op, *span, operands, expected)?
+            }
             Expression::Block(block) => {
                 let block = self.block(block, expected)?;
                 let ty = block.ty;
@@ -4851,11 +4853,12 @@ impl<'a, 'src> Checker<'a, 'src> {
     fn binary(
         &mut self,
         op: Binary,
-        left: &syntax::Expr<'src>,
-        right: &syntax::Expr<'src>,
+        span: Span,
+        operands: &[syntax::Expr<'src>; 2],
         expected: Option<Type>,
     ) -> Checked<(ExprKind, Type)> {
         use Binary::*;
+        let [left, right] = operands;
         if op.shift() {
             let hint = expected
                 .map(|ty| self.types.nullable_underlying(ty).unwrap_or(ty))
@@ -4921,6 +4924,17 @@ impl<'a, 'src> Checker<'a, 'src> {
                     }
                 })
         };
+        let operator_name = match op {
+            Add => Some("op_Addition"),
+            Sub => Some("op_Subtraction"),
+            Mul => Some("op_Multiply"),
+            Div => Some("op_Division"),
+            Rem => Some("op_Modulus"),
+            _ => None,
+        };
+        if let Some(name) = operator_name {
+            return self.arithmetic(op, name, span, operands, hint);
+        }
         // An unadorned literal on the left can take its type from the right operand.
         let (lhs, rhs) =
             if hint.is_none() && left.is_numeric_literal() && !right.is_numeric_literal() {
@@ -4934,6 +4948,99 @@ impl<'a, 'src> Checker<'a, 'src> {
                 (lhs, rhs)
             };
         self.binary_operands(op, lhs, rhs)
+    }
+
+    fn arithmetic(
+        &mut self,
+        op: Binary,
+        name: &str,
+        span: Span,
+        operands: &[syntax::Expr<'src>; 2],
+        hint: Option<Type>,
+    ) -> Checked<(ExprKind, Type)> {
+        // Type the nonliteral first so a CLR scalar overload can supply the literal's width.
+        let reversed =
+            hint.is_none() && operands[0].is_numeric_literal() && !operands[1].is_numeric_literal();
+        let first = usize::from(reversed);
+        let other = &operands[1 - first];
+        let value = self.expression_value(&operands[first], hint)?;
+        let mut candidates = Vec::new();
+        self.collect_operator_members(name, value.ty, &mut candidates);
+        let other_hint = if candidates.is_empty() {
+            (value.ty != Type::Never).then_some(value.ty).or(hint)
+        } else {
+            None
+        };
+        let second = if !candidates.is_empty() && other.is_numeric_literal() {
+            None
+        } else {
+            let second = self.expression_value(other, other_hint)?;
+            if second.ty != value.ty {
+                self.collect_operator_members(name, second.ty, &mut candidates);
+            }
+            if candidates.is_empty() {
+                let value = self.contextual_conversion(value, hint)?;
+                let second = self.contextual_conversion(second, other_hint)?;
+                return if reversed {
+                    self.binary_operands(op, second, value)
+                } else {
+                    self.binary_operands(op, value, second)
+                };
+            }
+            Some(second)
+        };
+        let typed = if reversed {
+            vec![second, Some(value)]
+        } else {
+            vec![Some(value), second]
+        };
+        let call = self.resolve_overload(
+            name,
+            span,
+            &candidates,
+            &[],
+            (operands, typed),
+            OverloadUse::Method(None),
+        )?;
+        Ok(self.call_result(
+            Target::External {
+                method: call.member.id,
+                arguments: call.type_arguments,
+                owner: call.member.owner,
+            },
+            call.arguments,
+            call.result,
+        ))
+    }
+
+    fn collect_operator_members(&self, name: &str, ty: Type, members: &mut Vec<Member>) {
+        if !matches!(
+            ty,
+            Type::External(_)
+                | Type::ClrStruct(_)
+                | Type::ConstructedExternal(_)
+                | Type::ConstructedClrStruct(_)
+        ) {
+            return;
+        }
+        let Some(owner) = self.types.ancestor_id(ty) else {
+            return;
+        };
+        let qualified = &self.references.imported_type(owner).qualified_name;
+        for &id in self.references.candidates(&format!("{qualified}.{name}")) {
+            let method = self.references.method(id);
+            if method.owner == owner
+                && method.special_name
+                && method.signature.type_arity == 0
+                && method.signature.parameters.len() == 2
+                && method.modes.is_empty()
+            {
+                let member = Member::declared(id, Some(ty));
+                if !members.contains(&member) {
+                    members.push(member);
+                }
+            }
+        }
     }
 
     fn binary_operands(&self, op: Binary, lhs: Expr, rhs: Expr) -> Checked<(ExprKind, Type)> {
@@ -5570,7 +5677,7 @@ impl<'a, 'src> Checker<'a, 'src> {
             span,
             candidates,
             type_argument_paths,
-            args,
+            (args, Vec::new()),
             OverloadUse::Method(constructor),
         )?;
         Ok((
@@ -5590,7 +5697,7 @@ impl<'a, 'src> Checker<'a, 'src> {
         span: Span,
         candidates: &[Member],
         type_argument_paths: &[Path<'src>],
-        args: &[syntax::Expr<'src>],
+        (args, mut typed): (&[syntax::Expr<'src>], Vec<Option<Expr>>),
         usage: OverloadUse,
     ) -> Checked<ResolvedOverload> {
         let resolved = self.resolve_type_arguments(type_argument_paths)?;
@@ -5783,7 +5890,7 @@ impl<'a, 'src> Checker<'a, 'src> {
             && eligible
                 .iter()
                 .any(|candidate| candidate.signature.type_arity != 0);
-        let mut typed: Vec<Option<Expr>> = (0..positional.len()).map(|_| None).collect();
+        typed.resize_with(positional.len(), || None);
         let mut argument_nonnull = eligible
             .iter()
             .any(|candidate| !read_dependencies(candidate.member).is_empty())
@@ -5808,18 +5915,21 @@ impl<'a, 'src> Checker<'a, 'src> {
                 .next()
                 .flatten()
                 .filter(|hint| hints.all(|ty| ty == Some(*hint)));
-            let checked = if let Some(facts) = &mut argument_nonnull {
-                self.expression_value(arg, expected).and_then(|value| {
+            let checked = if let Some(value) = typed[index].take() {
+                Ok(value)
+            } else {
+                self.expression_value(arg, expected)
+            }
+            .and_then(|value| {
+                if let Some(facts) = &mut argument_nonnull {
                     facts[index] = !matches!(
                         value.ty,
                         Type::Null | Type::Never | Type::Void | Type::MethodParameter(_)
                     ) && types.nullable_payload(value.ty).is_none()
                         && expected.is_none_or(|ty| self.option_nullable(value.ty, ty).is_none());
-                    self.contextual_conversion(value, expected)
-                })
-            } else {
-                self.expression(arg, expected)
-            };
+                }
+                self.contextual_conversion(value, expected)
+            });
             let value = match checked {
                 Err(error) if error.code == "E0303" => {
                     let Expression::Int { digits, negative } = arg.kind else {
