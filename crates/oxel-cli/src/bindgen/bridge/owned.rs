@@ -237,6 +237,64 @@ pub(super) fn vector(
     let wire = format!("__oxel_wire_{name}");
     let encode = format!("__oxel_encode_{name}");
     let decode = format!("__oxel_decode_{name}");
+    if element.rust == "f32" {
+        let store = "__oxel_store_f32";
+        let copy = "__oxel_copy_f32";
+        for ident in [&wire[..], &encode, &decode, store, copy] {
+            reserve(types, ident, span)?;
+        }
+        let adapters = types.bridge.as_mut().expect("adapter mode");
+        let library = &adapters.library;
+        let store_symbol = adapters.symbol(store);
+        let copy_symbol = adapters.symbol(copy);
+        writeln!(output, r#"
+struct {wire} {{ blob: __oxel_blob }}
+extern "C" fn {store}(handle: nint, buffer data: f32[]) -> __oxel_blob = {library} as "{store_symbol}";
+extern "C" fn {copy}(handle: nint, blob: __oxel_blob, buffer_mut data: f32[]) = {library} as "{copy_symbol}";
+
+fn {encode}(value: f32[], arena: nint) -> {wire} {{
+    {wire} {{ blob: {store}(arena, value) }}
+}}
+fn {decode}(value: {wire}, arena: nint) -> f32[] {{
+    let data = new f32[value.blob.length as i32];
+    {copy}(arena, value.blob, data);
+    data
+}}
+"#).unwrap();
+        writeln!(adapters.rust, r#"
+    #[repr(C)]
+    pub struct {wire} {{ blob: __OxBlob }}
+    #[allow(dead_code)]
+    impl {wire} {{
+        fn encode(data: ::std::vec::Vec<f32>, arena: &mut __OxArena) -> Self {{
+            let len = data.len();
+            Self {{ blob: arena.store(data, len) }}
+        }}
+        fn decode(self, arena: &mut __OxArena) -> ::std::vec::Vec<f32> {{
+            let data: ::std::vec::Vec<f32> = arena.take(&self.blob);
+            if data.len() as u64 != self.blob.length {{ ::std::process::abort(); }}
+            data
+        }}
+    }}
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn {store_symbol}(arena: *mut __OxArena, src: *const f32, len: usize) -> __OxBlob {{
+        let data = if len == 0 {{ ::std::vec::Vec::new() }} else {{
+            unsafe {{ ::core::slice::from_raw_parts(src, len) }}.to_vec()
+        }};
+        {wire}::encode(data, unsafe {{ &mut *arena }}).blob
+    }}
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn {copy_symbol}(arena: *mut __OxArena, blob: __OxBlob, dst: *mut f32, len: usize) {{
+        let data = ({wire} {{ blob }}).decode(unsafe {{ &mut *arena }});
+        if data.len() != len {{ ::std::process::abort(); }}
+        if len > 0 {{ unsafe {{ ::core::ptr::copy_nonoverlapping(data.as_ptr(), dst, len) }}; }}
+    }}
+"#).unwrap();
+        let zero = format!("{wire} {{ blob: __oxel_blob {{ slot: 0, length: 0 }} }}");
+        let value = Value::aggregate(&name, "f32[]".into(), rust.clone(), zero, true);
+        adapters.values.insert(rust, value.clone());
+        return Ok(value);
+    }
     let make = format!("__oxel_vector_new_{suffix}");
     let set = format!("__oxel_vector_set_{suffix}");
     let take = format!("__oxel_vector_take_{suffix}");

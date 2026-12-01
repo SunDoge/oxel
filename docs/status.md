@@ -1,6 +1,6 @@
 # Oxel 0.1.0 preview
 
-Oxel is a CLR-targeted language experiment. Active development is paused at the 0.1.0 preview. The Linux x86-64 CLI bundle can be built and verified locally. The compiler targets .NET 10 and uses the .NET SDK for Native AOT publishing.
+Oxel is a CLR-targeted language experiment. Development of the 0.1.0 preview includes testing Rust interop with RXLA inference workloads. The Linux x86-64 CLI bundle can be built and verified locally. The compiler targets .NET 10 and uses the .NET SDK for Native AOT publishing.
 
 ## Verify and package
 

@@ -563,6 +563,9 @@ pub fn reverse_messages(mut value: Vec<Message>) -> Vec<Message> {
 }
 
 /// oxel: bridge
+pub fn reverse_floats(mut value: Vec<f32>) -> Vec<f32> { value.reverse(); value }
+
+/// oxel: bridge
 pub fn mirror_rows(value: Vec<Vec<i32>>) -> Vec<Vec<i32>> { value }
 
 /// oxel: bridge
@@ -590,6 +593,11 @@ fn main() {
     assert(messages[0].bytes.Length == 0);
     assert(messages[1].bytes[0] == 254);
     assert(reverse_messages([]).Length == 0);
+    assert(reverse_floats([]).Length == 0);
+    let floats = reverse_floats([-1.5, 0.25]);
+    assert(floats.Length == 2);
+    assert(floats[0] == 0.25);
+    assert(floats[1] == -1.5);
     let rows = mirror_rows([[10, -15], [], [27]]);
     assert(rows.Length == 3);
     assert(rows[0][1] == -15);
