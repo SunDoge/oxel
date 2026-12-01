@@ -284,7 +284,15 @@ impl<'a, 'refs> Body<'a, 'refs> {
     }
 
     fn indexed(&mut self, short: u8, long: u8, index: u16) {
-        if let Ok(index) = u8::try_from(index) {
+        let compact_base = match short {
+            0x0e => Some(0x02), // ldarg.0
+            0x11 => Some(0x06), // ldloc.0
+            0x13 => Some(0x0a), // stloc.0
+            _ => None,
+        };
+        if let Some(base) = compact_base.filter(|_| index < 4) {
+            self.op(base + index as u8);
+        } else if let Ok(index) = u8::try_from(index) {
             self.code.extend_from_slice(&[short, index]);
         } else {
             self.extended(long);
@@ -903,7 +911,7 @@ impl<'a, 'refs> Body<'a, 'refs> {
                 }
                 self.pending_expr(right, base, [StackSlot::of(left)]);
                 if right.ty != Type::Never {
-                    self.binary(*op, left.ty, base);
+                    self.binary(*op, left.ty, right, base);
                 }
             }
             ExprKind::Block(block) => self.block(block, base),
@@ -1609,7 +1617,7 @@ impl<'a, 'refs> Body<'a, 'refs> {
         self.code.extend_from_slice(&token.to_le_bytes());
     }
 
-    fn binary(&mut self, binary: Binary, operand: Type, base: usize) {
+    fn binary(&mut self, binary: Binary, operand: Type, right: &Expr, base: usize) {
         use Binary::*;
         if operand == Type::String {
             match binary {
@@ -1627,9 +1635,13 @@ impl<'a, 'refs> Body<'a, 'refs> {
         if binary.shift() {
             // IL leaves oversized counts unspecified. Narrow types also share
             // the i32 stack, so mask using the source integer width.
-            self.max_stack = self.max_stack.max(base + 3);
-            self.load_i32(operand.shift_mask().expect("checked integer shift") as i32);
-            self.op(0x5f); // and
+            let mask = operand.shift_mask().expect("checked integer shift");
+            if !matches!(right.kind, ExprKind::Integer(count) if (0..=i64::from(mask)).contains(&count))
+            {
+                self.max_stack = self.max_stack.max(base + 3);
+                self.load_i32(mask as i32);
+                self.op(0x5f); // and
+            }
         }
         match binary {
             Add => self.op(0x58),
