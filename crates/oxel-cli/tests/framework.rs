@@ -21,6 +21,31 @@ const EXAMPLE: &str = include_str!("../../../examples/file_lines.oxel");
 const ENUM_EXAMPLE: &str = include_str!("../../../examples/enum_interop.oxel");
 
 #[test]
+fn iterates_a_public_nested_clr_value_type() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("main.oxel"),
+        r#"
+        use System::Text::Json::JsonDocument;
+        fn main() {
+            using doc = JsonDocument.Parse("[3,5,7]") {
+                let mut sum = 0;
+                for value in doc.RootElement.EnumerateArray() {
+                    sum += value.GetInt32();
+                }
+                System.Console.WriteLine(sum);
+            }
+        }
+    "#,
+    )
+    .unwrap();
+    assert_eq!(
+        success(oxel(dir.path(), &["run", "--framework", "main.oxel"])),
+        "15\n"
+    );
+}
+
+#[test]
 fn generic_async_functions_infer_and_restore_parameters_after_suspension() {
     let folder = tempfile::tempdir().unwrap();
     let project = folder.path();

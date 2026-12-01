@@ -1370,17 +1370,23 @@ impl<'refs> Tables<'refs> {
             self.type_indices.insert(id, row);
             return row;
         }
-        let assembly_row = *self.assembly_indices.entry(ty.assembly).or_insert_with(|| {
-            let assembly = self.externals.assembly(ty.assembly);
-            self.references.push(assembly_reference(
-                assembly,
-                &mut self.strings,
-                &mut self.blobs,
-            ));
-            self.references.len() as u32
-        });
+        let resolution_scope = if let Some(parent) = ty.enclosing {
+            index(TableId::TypeRef, self.type_reference(parent))
+        } else {
+            let assembly_row = *self.assembly_indices.entry(ty.assembly).or_insert_with(|| {
+                let assembly = self.externals.assembly(ty.assembly);
+                self.references.push(assembly_reference(
+                    assembly,
+                    &mut self.strings,
+                    &mut self.blobs,
+                ));
+                self.references.len() as u32
+            });
+            index(TableId::AssemblyRef, assembly_row)
+        };
+        let ty = self.externals.imported_type(id);
         self.type_refs.push(TypeRefRow {
-            resolution_scope: index(TableId::AssemblyRef, assembly_row),
+            resolution_scope,
             type_name: self.strings.add(&ty.name),
             type_namespace: self.strings.add(&ty.namespace),
         });

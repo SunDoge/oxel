@@ -90,6 +90,7 @@ impl Assembly {
 }
 
 pub(crate) struct ImportedType {
+    pub enclosing: Option<usize>,
     pub assembly: usize,
     pub namespace: String,
     pub name: String,
@@ -303,6 +304,7 @@ impl ClassLink {
 }
 
 struct ClassReference {
+    forwarding_root: Option<(String, String)>,
     assembly: Arc<AssemblyRefInfo>,
     namespace: String,
     name: String,
@@ -359,11 +361,30 @@ impl References {
         });
         let mut generic_types = generic_types(&metadata);
         let byref_like = attributes::byref_like_types(&metadata);
-        let mut type_ids = vec![None; metadata.type_defs.len()];
+        let parents: HashMap<_, _> = metadata
+            .nested_classes
+            .iter()
+            .map(|row| (row.nested_class, row.enclosing_class))
+            .collect();
+        let mut type_ids: Vec<Option<usize>> = vec![None; metadata.type_defs.len()];
         for (index, class) in metadata.type_defs.iter().enumerate() {
-            if class.flags & 7 != 1 {
-                continue;
-            }
+            let enclosing = match class.flags & 7 {
+                1 => None,
+                2 => {
+                    let Some(parent) = parents
+                        .get(&(index as u32 + 1))
+                        .and_then(|row| row.checked_sub(1))
+                        .and_then(|row| type_ids.get(row as usize).copied().flatten())
+                    else {
+                        continue;
+                    };
+                    if self.types[parent].arity != 0 {
+                        continue;
+                    }
+                    Some(parent)
+                }
+                _ => continue,
+            };
             let generic = generic_types
                 .remove(&(index as u32 + 1))
                 .unwrap_or_default();
@@ -374,7 +395,13 @@ impl References {
             ) else {
                 continue;
             };
-            let qualified_name = qualify(namespace, name);
+            let qualified_name = match enclosing {
+                Some(parent) if namespace.is_empty() => {
+                    format!("{}+{name}", self.types[parent].qualified_name)
+                }
+                Some(_) => continue,
+                None => qualify(namespace, name),
+            };
             let framework_parent = system_parent(&metadata, class.extends, core_facade);
             let enum_storage = if arity == 0
                 && class.flags & 0x100 != 0 // sealed
@@ -465,6 +492,7 @@ impl References {
                     .push(id);
             }
             self.types.push(ImportedType {
+                enclosing,
                 assembly: assembly_index,
                 namespace: namespace.into(),
                 name: name.into(),
@@ -513,21 +541,44 @@ impl References {
             .type_refs
             .iter()
             .map(|reference| {
-                if reference.resolution_scope.table != Some(TableId::AssemblyRef) {
+                let mut root = reference;
+                let mut nested = Vec::new();
+                while root.resolution_scope.table == Some(TableId::TypeRef) {
+                    if nested.len() >= 64
+                        || !metadata.strings.get(root.type_namespace).ok()?.is_empty()
+                    {
+                        return None;
+                    }
+                    nested.push(metadata.strings.get(root.type_name).ok()?);
+                    root = metadata
+                        .type_refs
+                        .get(root.resolution_scope.row.checked_sub(1)? as usize)?;
+                }
+                if root.resolution_scope.table != Some(TableId::AssemblyRef) {
                     return None;
                 }
-                let row = reference.resolution_scope.row.checked_sub(1)?;
+                let row = root.resolution_scope.row.checked_sub(1)?;
                 let assembly = assembly_refs.get(row as usize)?;
                 if !valid_reference_name(&assembly.name) || assembly.flags & 1 != 0 {
                     return None;
                 }
                 let namespace = metadata.strings.get(reference.type_namespace).ok()?;
                 let name = metadata.strings.get(reference.type_name).ok()?;
+                let root_namespace = metadata.strings.get(root.type_namespace).ok()?;
+                let root_name = metadata.strings.get(root.type_name).ok()?;
+                let forwarding_root =
+                    (!nested.is_empty()).then(|| (root_namespace.to_owned(), root_name.to_owned()));
+                let mut qualified_name = qualify(root_namespace, root_name);
+                for part in nested.into_iter().rev() {
+                    qualified_name.push('+');
+                    qualified_name.push_str(part);
+                }
                 Some(Arc::new(ClassReference {
+                    forwarding_root,
                     assembly: Arc::clone(assembly),
                     namespace: namespace.into(),
                     name: name.into(),
-                    qualified_name: qualify(namespace, name),
+                    qualified_name,
                 }))
             })
             .collect();
@@ -1093,10 +1144,12 @@ impl References {
                 .iter()
                 .enumerate()
                 .find(|(_, assembly)| assembly.matches_reference(expected))?;
-            expected = assembly
-                .forwarders
-                .get(&reference.namespace)?
-                .get(&reference.name)?;
+            let (namespace, name) = reference
+                .forwarding_root
+                .as_ref()
+                .map(|(namespace, name)| (namespace, name))
+                .unwrap_or((&reference.namespace, &reference.name));
+            expected = assembly.forwarders.get(namespace)?.get(name)?;
             if !visited.insert(id) {
                 return None;
             }
