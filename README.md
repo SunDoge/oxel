@@ -28,7 +28,7 @@ fn main() {
 ## Documentation
 
 - [CLI guide](docs/cli.md) covers checking, compiling, running, formatting, testing, diagnostics, and Native AOT.
-- [Language reference](docs/language.md) covers types, functions, pattern matching, and compile-time evaluation.
+- [Everyday Oxel](docs/language.md#everyday-oxel) introduces the usual spellings for bindings, errors, async, and imports. The reference follows on the same page.
 - [Projects and NuGet](docs/projects.md) covers modules, manifests, managed libraries, and dependency locking.
 - [CLR and native interop](docs/interop.md) covers .NET assemblies, delegates, P/Invoke, and Rust bindings.
 - [Application examples](docs/examples.md) covers ONNX Runtime, web servers, desktop apps, and hot reload.

@@ -1,10 +1,10 @@
 namespace Net.Http;
 
 use System::TimeSpan;
-use System.IO::Stream;
-use System.Net.Http::{HttpClient, HttpCompletionOption, HttpMethod, HttpRequestMessage, HttpResponseMessage, StringContent};
-use System.Text::Encoding;
-use System.Threading::CancellationToken;
+use System::IO::Stream;
+use System::Net::Http::{HttpClient, HttpCompletionOption, HttpMethod, HttpRequestMessage, HttpResponseMessage, StringContent};
+use System::Text::Encoding;
+use System::Threading::CancellationToken;
 
 fn client(timeout: TimeSpan) -> HttpClient {
     let transport = new HttpClient();

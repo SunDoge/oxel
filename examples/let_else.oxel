@@ -1,5 +1,3 @@
-enum Result<T, E> { Ok(T), Err(E) }
-
 fn show(input: Result<Option<i32>, string>) {
     let value = "unavailable";
     let Result.Ok(Some(value)) = input else {

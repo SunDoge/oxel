@@ -1,6 +1,6 @@
 use Net::Http::{client, get_text};
 use System::TimeSpan;
-use System.Threading::CancellationTokenSource;
+use System::Threading::CancellationTokenSource;
 
 async fn main(args: string[]) {
     if args.Length != 1 {

@@ -1,6 +1,21 @@
 # Language reference
 
-## Language
+## Everyday Oxel
+
+| Task | Usual spelling |
+|---|---|
+| Bind a value | `let x = value;` and `let mut x = value;` when the binding needs reassignment |
+| Return a value | A tail expression for the usual result, `return` for an early exit |
+| Represent absence or failure | `Option<T>` and `Result<T, E>` in Oxel APIs, `?` to propagate, `match` to handle cases |
+| Await work | `async fn fetch() -> T` and `fetch().await` |
+| Combine behavior | Struct fields for composition, `interface` for a shared contract |
+| Import and call | `use System::IO::File;` then `File.ReadAllText(path)` |
+| Dispose a resource | `using input = open() { ... }` |
+| Define a fixed value | A literal or module `const`; use `comptime fn` for reusable compile-time calculations |
+
+CLR-facing code can specify a nullable type, an explicit task type or a managed parameter passing mode to match a library signature. [CLR interop](interop.md)
+
+## Functions and expressions
 
 ```rust
 fn add(a: i32, b: i32) -> i32 {
@@ -370,4 +385,4 @@ Use `compiler.type_name::<T>()` for the resolved display name of a type, such as
 
 The compiler tracks dependencies through calls, including across files, and rejects cycles involving a constant declaration. Recursive functions are allowed. Evaluation has step and nesting limits and detects repeated active calls with the same type arguments and numeric, boolean or null values when those calls are tracked. Within one initializer it can reuse completed calls with comparable arguments and results. [Runnable comptime example](../examples/comptime.oxel)
 
-Full generic CLR interoperability and a CoreCLR comptime worker are later work.
+For application code, start with literal defaults and named constants. Use a closed `comptime { ... }` block when one calculation needs local variables, or a `comptime fn` when several declarations share a calculation. The preview evaluates these expressions in the Rust compiler. Its built-in `CliArgs` derive generates a typed CLI binding. User-defined derives and a CoreCLR compile-time worker are outside the preview scope. [Struct-derived arguments](examples.md#struct-derived-arguments)

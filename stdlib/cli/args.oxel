@@ -1,7 +1,7 @@
 namespace Std.Cli;
 
 use System::{Array, Func};
-use System.CommandLine::{Argument, ParseResult, RootCommand};
+use System::CommandLine::{Argument, ParseResult, RootCommand};
 
 fn command(description: string) -> RootCommand {
     new RootCommand(description)

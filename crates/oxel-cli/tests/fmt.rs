@@ -127,3 +127,16 @@ fn preserves_symlinks_and_source_permissions() {
         0o640
     );
 }
+
+#[test]
+fn canonicalizes_namespace_and_import_paths_without_changing_expressions() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.oxel");
+    fs::write(&file, "namespace A::B;\nuse System.IO::{File as F, Path.Combine};\nfn main() { System.Console.WriteLine(\"System.IO\"); }").unwrap();
+    successful(fmt(dir.path(), &["main.oxel"]));
+    let formatted = fs::read_to_string(file).unwrap();
+    assert!(formatted.contains("namespace A.B;"));
+    assert!(formatted.contains("use System::IO::{File as F, Path::Combine};"));
+    assert!(formatted.contains("System.Console.WriteLine(\"System.IO\")"));
+    successful(fmt(dir.path(), &["--check", "main.oxel"]));
+}

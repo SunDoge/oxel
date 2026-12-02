@@ -9,9 +9,9 @@ oxel run examples/project/main.oxel examples/project/geometry.oxel
 
 Pass the source files as positional arguments to `check`, `compile`, `run` or `publish`. The first source filename supplies the default executable name. Each file is parsed separately, and diagnostics show positions in the originating file.
 
-Place `namespace Geometry;` at the top of a file to put its declarations in a named scope. Files with the same namespace can reference each other's declarations by their short names. Files without a namespace remain in the root scope. An executable has one `main` across its namespaces.
+Write nested namespace names with dots, as in `namespace Geometry.Shapes;`. Place `namespace Geometry;` at the top of a file to put its declarations in a named scope. Files with the same namespace can reference each other's declarations by their short names. Files without a namespace remain in the root scope. An executable has one `main` across its namespaces.
 
-Use explicit paths such as `Geometry::area()` or add file-local imports before your declarations. Imports can select individual names, group names from a common prefix, or assign aliases. They work with Oxel declarations and CLR references. Paths in `use` start at the root of the project or the referenced CLR namespace.
+Use explicit paths such as `Geometry::area()` or add file-local imports before your declarations. Imports can select individual names, group names from a common prefix, or assign aliases. They work with Oxel declarations and CLR references. Write `::` between import components. The parser accepts dotted imports in existing sources and `oxel fmt` normalizes them to `::`. Paths in `use` start at the root of the project or the referenced CLR namespace.
 
 ```rust
 use Geometry::{Point, area as measure};

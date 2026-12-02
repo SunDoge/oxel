@@ -1313,7 +1313,9 @@ fn parse_with_cursor<'src>(
                         "a namespace must appear once, before imports and declarations",
                     ));
                 }
+                let start = parser.pos;
                 let path = parser.path()?;
+                parser.mark_separators(start, DoubleColon, Role::NamespaceSeparator);
                 parser.semicolon()?;
                 file.scope.namespace = Some(path);
                 Ok(())
@@ -1565,6 +1567,7 @@ impl<'src> Parser<'src, '_> {
     }
 
     fn imports(&mut self) -> Parsed<Vec<Import<'src>>> {
+        let start = self.pos;
         let prefix = self.path()?;
         let imports = if self.take(DoubleColon).is_some() {
             let open = self.expect(LeftBrace, "'{' after import prefix")?;
@@ -1584,7 +1587,18 @@ impl<'src> Parser<'src, '_> {
             vec![self.import_alias(prefix)?]
         };
         self.semicolon()?;
+        self.mark_separators(start, Dot, Role::ImportSeparator);
         Ok(imports)
+    }
+
+    fn mark_separators(&mut self, start: usize, kind: Kind, role: Role) {
+        if let Some(layout) = &mut self.layout {
+            for token in &self.tokens[start..self.pos] {
+                if token.kind == kind {
+                    layout.roles.insert(token.span.start, role);
+                }
+            }
+        }
     }
 
     fn import_alias(&mut self, path: Path<'src>) -> Parsed<Import<'src>> {

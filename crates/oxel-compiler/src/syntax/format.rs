@@ -1,4 +1,4 @@
-//! Whitespace formatting over the compiler's tokens and parser layout hints.
+//! Source formatting over the compiler's tokens and parser layout hints.
 
 use std::collections::{HashMap, HashSet};
 
@@ -11,6 +11,8 @@ pub(super) enum Role {
     Ordinary,
     Block,
     Import,
+    ImportSeparator,
+    NamespaceSeparator,
     AngleOpen,
     AngleClose,
     ShiftEnd,
@@ -119,8 +121,13 @@ fn pieces<'a>(source: &'a str, layout: &Layout) -> Vec<Piece<'a>> {
                 newlines_before: 0,
             });
         } else {
+            let (text, kind) = match role {
+                Role::ImportSeparator => ("::", DoubleColon),
+                Role::NamespaceSeparator => (".", Dot),
+                _ => (&source[start..end], kind),
+            };
             pieces.push(Piece {
-                text: &source[start..end],
+                text,
                 kind: Some(kind),
                 role,
                 line_start: layout.lines.contains(&start),

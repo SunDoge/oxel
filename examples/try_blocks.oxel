@@ -1,5 +1,3 @@
-enum Result<T, E> { Ok(T), Err(E) }
-
 fn describe(input: Result<i32, string>) {
     let answer = try {
         let value = input?;
