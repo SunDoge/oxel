@@ -1,4 +1,4 @@
-use Microsoft::AspNetCore::Builder::{EndpointRouteBuilderExtensions, WebApplication};
+use Net::Web;
 use Microsoft::AspNetCore::Http::{IResult, Results};
 use System::Collections::Generic::Dictionary;
 use System::Threading::CancellationToken;
@@ -12,17 +12,16 @@ fn sum_response(sum: i32) -> IResult {
 }
 
 fn main(args: string[]) {
-    let builder = WebApplication.CreateBuilder(args);
-    let app = builder.Build();
+    let app = Web::app(args);
 
     let health: Func<IResult> = || { Results.Ok("ok") };
-    EndpointRouteBuilderExtensions.MapGet(app, "/health", health);
+    Web::get(app, "/health", health);
 
     let add: Func<i32, i32, CancellationToken, Task<IResult>> = (async |left, right, aborted| {
         Task.Delay(1, aborted).await;
         sum_response(left + right)
     });
-    EndpointRouteBuilderExtensions.MapGet(app, "/add/{left:int}/{right:int}", add);
+    Web::get(app, "/add/{left:int}/{right:int}", add);
 
     let sum: Func<i32[], IResult> = |values| {
         let mut total = 0;
@@ -31,6 +30,6 @@ fn main(args: string[]) {
         }
         sum_response(total)
     };
-    EndpointRouteBuilderExtensions.MapPost(app, "/sum", sum);
+    Web::post(app, "/sum", sum);
     app.Run();
 }

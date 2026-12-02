@@ -1,4 +1,4 @@
 [package]
 name = "aspnet_api"
-sources = ["main.oxel"]
+sources = ["main.oxel", "../../stdlib/net/web.oxel"]
 framework_references = ["Microsoft.AspNetCore.App"]

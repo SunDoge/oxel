@@ -1,0 +1,17 @@
+namespace Net.Web;
+
+use Microsoft::AspNetCore::Builder::{EndpointRouteBuilderExtensions, RouteHandlerBuilder, WebApplication};
+use Microsoft::AspNetCore::Routing::IEndpointRouteBuilder;
+use System::Delegate;
+
+fn app(args: string[]) -> WebApplication {
+    WebApplication.Create(args)
+}
+
+fn get(routes: IEndpointRouteBuilder, pattern: string, handler: Delegate) -> RouteHandlerBuilder {
+    EndpointRouteBuilderExtensions.MapGet(routes, pattern, handler)
+}
+
+fn post(routes: IEndpointRouteBuilder, pattern: string, handler: Delegate) -> RouteHandlerBuilder {
+    EndpointRouteBuilderExtensions.MapPost(routes, pattern, handler)
+}

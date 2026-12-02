@@ -61,6 +61,22 @@ The endpoints return `ok` and `30`. The server returns HTTP 400 for missing or i
 
 The [ASP.NET Core example](../examples/aspnet_api) uses Kestrel and Minimal APIs on CoreCLR with the .NET 10 or newer ASP.NET Core shared runtime.
 
+Include `stdlib/net/web.oxel` in the manifest's `sources` and add
+`Microsoft.AspNetCore.App` to `framework_references`. Import `Net::Web` to
+register ordinary Minimal API delegates:
+
+```rust
+let app = Web::app(args);
+let health: Func<IResult> = || { Results.Ok("ok") };
+Web::get(app, "/health", health);
+app.Run();
+```
+
+`Web::get` and `Web::post` forward the original delegate so ASP.NET can
+inspect its parameter names and types for route, body and cancellation-token
+binding. Both return ASP.NET's `RouteHandlerBuilder` for further configuration.
+
+
 ```console
 oxel run --manifest-path examples/aspnet_api/oxel.toml -- --urls http://127.0.0.1:8080
 curl http://127.0.0.1:8080/health

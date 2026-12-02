@@ -2,12 +2,25 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
     time::Duration,
 };
+
+fn example_project(root: &Path, name: &str) -> PathBuf {
+    let stdlib = root.join("stdlib/net");
+    fs::create_dir_all(&stdlib).unwrap();
+    fs::write(
+        stdlib.join("web.oxel"),
+        include_str!("../../../stdlib/net/web.oxel"),
+    )
+    .unwrap();
+    let project = root.join("examples").join(name);
+    fs::create_dir_all(&project).unwrap();
+    project
+}
 
 fn oxel(project: &Path, action: &str) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_oxel"))
@@ -90,7 +103,8 @@ fn serve(project: &Path, artifact: &Path) -> (Server, thread::JoinHandle<()>, So
 #[test]
 fn aspnet_minimal_api_serves_async_routes_and_binds_json() {
     let folder = tempfile::tempdir().unwrap();
-    let project = folder.path();
+    let directory = example_project(folder.path(), "aspnet_api");
+    let project = directory.as_path();
     for (name, content) in [
         (
             "oxel.toml",
@@ -135,7 +149,8 @@ fn aspnet_minimal_api_serves_async_routes_and_binds_json() {
 #[ignore = "requires restoring Microsoft.Data.Sqlite from NuGet"]
 fn aspnet_sqlite_persists_values_across_server_restarts() {
     let folder = tempfile::tempdir().unwrap();
-    let project = folder.path();
+    let directory = example_project(folder.path(), "aspnet_sqlite");
+    let project = directory.as_path();
     for (name, content) in [
         (
             "oxel.toml",

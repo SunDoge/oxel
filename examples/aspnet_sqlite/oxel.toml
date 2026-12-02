@@ -1,6 +1,6 @@
 [package]
 name = "aspnet-sqlite"
-sources = ["main.oxel", "store.oxel"]
+sources = ["main.oxel", "store.oxel", "../../stdlib/net/web.oxel"]
 framework_references = ["Microsoft.AspNetCore.App"]
 
 [nuget]
