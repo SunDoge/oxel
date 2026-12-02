@@ -67,10 +67,14 @@ register ordinary Minimal API delegates:
 
 ```rust
 let app = Web::app(args);
-let health: Func<IResult> = || { Results.Ok("ok") };
-Web::get(app, "/health", health);
+Web::get::<Func<IResult>>(app, "/health") { Results.Ok("ok") };
 app.Run();
 ```
+
+A trailing lambda takes its signature from the explicit delegate type.
+For a named, already typed handler, write `Web::get(app, path, handler)`
+and Oxel infers the delegate type. Each call returns the registered endpoint's
+builder, so register additional routes against the same app.
 
 `Web::get` and `Web::post` forward the original delegate so ASP.NET can
 inspect its parameter names and types for route, body and cancellation-token

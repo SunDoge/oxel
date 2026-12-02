@@ -14,8 +14,7 @@ fn sum_response(sum: i32) -> IResult {
 fn main(args: string[]) {
     let app = Web::app(args);
 
-    let health: Func<IResult> = || { Results.Ok("ok") };
-    Web::get(app, "/health", health);
+    Web::get::<Func<IResult>>(app, "/health") { Results.Ok("ok") };
 
     let add: Func<i32, i32, CancellationToken, Task<IResult>> = (async |left, right, aborted| {
         Task.Delay(1, aborted).await;
@@ -23,13 +22,12 @@ fn main(args: string[]) {
     });
     Web::get(app, "/add/{left:int}/{right:int}", add);
 
-    let sum: Func<i32[], IResult> = |values| {
+    Web::post::<Func<i32[], IResult>>(app, "/sum") |values| {
         let mut total = 0;
         for value in values {
             total += value;
         }
         sum_response(total)
     };
-    Web::post(app, "/sum", sum);
     app.Run();
 }

@@ -8,10 +8,10 @@ fn app(args: string[]) -> WebApplication {
     WebApplication.Create(args)
 }
 
-fn get(routes: IEndpointRouteBuilder, pattern: string, handler: Delegate) -> RouteHandlerBuilder {
+fn get<H: Delegate>(routes: IEndpointRouteBuilder, pattern: string, handler: H) -> RouteHandlerBuilder {
     EndpointRouteBuilderExtensions.MapGet(routes, pattern, handler)
 }
 
-fn post(routes: IEndpointRouteBuilder, pattern: string, handler: Delegate) -> RouteHandlerBuilder {
+fn post<H: Delegate>(routes: IEndpointRouteBuilder, pattern: string, handler: H) -> RouteHandlerBuilder {
     EndpointRouteBuilderExtensions.MapPost(routes, pattern, handler)
 }
