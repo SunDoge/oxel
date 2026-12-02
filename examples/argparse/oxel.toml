@@ -1,0 +1,7 @@
+[package]
+name = "train-cli"
+framework = true
+sources = ["main.oxel", "../../stdlib/cli/args.oxel"]
+
+[nuget]
+"System.CommandLine" = "2.0.14"

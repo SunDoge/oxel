@@ -1,0 +1,34 @@
+namespace Std.Cli;
+
+use System::{Array, Func};
+use System.CommandLine::{Argument, ParseResult, RootCommand};
+
+fn command(description: string) -> RootCommand {
+    new RootCommand(description)
+}
+
+fn positional<T>(cmd: RootCommand, name: string, description: string) -> Argument<T> {
+    let arg = new Argument<T>(name);
+    arg.Description = description;
+    cmd.Arguments.Add(arg);
+    arg
+}
+
+fn option<T>(cmd: RootCommand, name: string, fallback: T, description: string) -> System.CommandLine.Option<T> {
+    let opt = new System.CommandLine.Option<T>(name, Array.Empty::<string>());
+    opt.Description = description;
+    opt.DefaultValueFactory = |_| {
+        fallback
+    };
+    cmd.Options.Add(opt);
+    opt
+}
+
+fn flag(cmd: RootCommand, name: string, description: string) -> System.CommandLine.Option<bool> {
+    option(cmd, name, false, description)
+}
+
+fn run(cmd: RootCommand, args: string[], action: Func<ParseResult, i32>) -> i32 {
+    cmd.SetAction(action);
+    cmd.Parse(Array.AsReadOnly(args), null).Invoke(null)
+}

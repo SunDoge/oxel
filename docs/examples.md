@@ -19,6 +19,17 @@ cargo test --locked --test onnx -- --ignored
 
 Regenerate the fixture with `uv run --no-project --python 3.12 --with onnx==1.19.1 python examples/onnx_inference/generate_model.py`.
 
+## Command-line arguments
+
+Import `command`, `positional`, `option`, `flag` and `run` from `Std::Cli`. Include the bundled `stdlib/cli/args.oxel` in your manifest's `sources`, enable `framework`, and add `"System.CommandLine" = "2.0.14"` under `[nuget]`. The [example manifest](../examples/argparse/oxel.toml) shows the complete setup.
+
+The [training CLI example](../examples/argparse/main.oxel) declares a required model directory, an integer rank with a default, and a boolean flag. Each declaration returns a typed handle for `values.GetValue(handle)` inside the action. For reference types such as strings, the CLR getter has a nullable result. The action can validate domain constraints and return its own exit code. System.CommandLine handles help, conversion errors and unknown options before calling the action.
+
+```sh
+oxel run --locked --manifest-path examples/argparse/oxel.toml -- llama --rank 8 --checkpoint
+oxel run --locked --manifest-path examples/argparse/oxel.toml -- --help
+```
+
 ## HTTP client
 
 Add [the HTTP client module](../stdlib/net/http.oxel) to your manifest's `sources` and set `framework = true`. The source ships in the CLI bundle under `stdlib/net/`. Its only framework dependency is the base .NET framework, which provides `HttpClient` and `Stream`.

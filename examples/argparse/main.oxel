@@ -1,0 +1,19 @@
+use Std::Cli::{command, flag, option, positional, run};
+
+fn main(args: string[]) -> i32 {
+    let cmd = command("Configure a training run.");
+    let model = positional::<string>(cmd, "model", "Model directory");
+    let rank = option(cmd, "--rank", 4, "LoRA rank");
+    let save = flag(cmd, "--checkpoint", "Save a training checkpoint");
+    run(cmd, args) |values| {
+        let size = values.GetValue(rank);
+        if size <= 0 {
+            System.Console.Error.WriteLine("Rank must be positive.");
+            return 2;
+        }
+        let path = unwrap_or(values.GetValue::<string>(model), "");
+        let checkpoint = values.GetValue(save);
+        System.Console.WriteLine($"model={path} rank={size} checkpoint={checkpoint}");
+        0
+    }
+}

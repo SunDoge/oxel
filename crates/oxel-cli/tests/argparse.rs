@@ -1,0 +1,45 @@
+use std::{path::Path, process::Command};
+
+#[test]
+#[ignore = "requires System.CommandLine from NuGet"]
+fn training_cli_parses_typed_arguments_and_propagates_exit_codes() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/argparse");
+    let build = Command::new(env!("CARGO_BIN_EXE_oxel"))
+        .current_dir(&project)
+        .args(["compile", "--locked"])
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let assembly = project.join(String::from_utf8(build.stdout).unwrap().trim());
+    let cases: &[(&[&str], i32, &str)] = &[
+        (&["llama"], 0, "model=llama rank=4 checkpoint=False"),
+        (
+            &["--rank", "8", "llama", "--checkpoint"],
+            0,
+            "model=llama rank=8 checkpoint=True",
+        ),
+        (&["--help"], 0, "LoRA rank"),
+        (&[], 1, "model"),
+        (&["llama", "--rank", "bad"], 1, "--rank"),
+        (&["llama", "--unknown"], 1, "--unknown"),
+        (&["llama", "--rank", "0"], 2, "Rank must be positive."),
+    ];
+    for &(args, code, expected) in cases {
+        let output = Command::new("dotnet")
+            .arg(&assembly)
+            .args(args)
+            .output()
+            .unwrap();
+        let message = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {message}");
+        assert!(message.contains(expected), "{args:?}: {message}");
+    }
+}
