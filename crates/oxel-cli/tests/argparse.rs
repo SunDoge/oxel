@@ -3,7 +3,15 @@ use std::{path::Path, process::Command};
 #[test]
 #[ignore = "requires System.CommandLine from NuGet"]
 fn training_cli_parses_typed_arguments_and_propagates_exit_codes() {
-    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/argparse");
+    for name in ["argparse", "argparse_derive"] {
+        check_example(name);
+    }
+}
+
+fn check_example(name: &str) {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name);
     let build = Command::new(env!("CARGO_BIN_EXE_oxel"))
         .current_dir(&project)
         .args(["compile", "--locked"])

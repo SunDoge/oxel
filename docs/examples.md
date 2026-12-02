@@ -30,6 +30,20 @@ oxel run --locked --manifest-path examples/argparse/oxel.toml -- llama --rank 8 
 oxel run --locked --manifest-path examples/argparse/oxel.toml -- --help
 ```
 
+### Experimental struct-derived arguments
+
+The [training schema](../examples/argparse_derive/schema.oxel.in) declares a positional string, an integer option with a default, and a boolean flag. The [application](../examples/argparse_derive/main.oxel) receives a populated `TrainArgs` and reads its fields directly. Underscores in option field names become hyphens on the command line. Help, argument conversion and exit codes use the same System.CommandLine implementation as the manual example.
+
+The experiment accepts one annotated struct in a separate schema file. A standalone Rust generator reads this subset with `syn` and emits the struct and its typed binding as ordinary Oxel source. The checked-in expansion can be run directly. After editing the schema, regenerate it from the repository root:
+
+```sh
+dir=examples/argparse_derive
+cargo run --quiet --locked -p oxel-cli --example cli_derive -- "$dir/schema.oxel.in" > "$dir/args.tmp" && mv "$dir/args.tmp" "$dir/args.generated.oxel"
+oxel run --locked --manifest-path "$dir/oxel.toml" -- llama --rank 8 --checkpoint
+```
+
+Native derive expansion in ordinary `.oxel` files and other argument types remain open design work.
+
 ## HTTP client
 
 Add [the HTTP client module](../stdlib/net/http.oxel) to your manifest's `sources` and set `framework = true`. The source ships in the CLI bundle under `stdlib/net/`. Its only framework dependency is the base .NET framework, which provides `HttpClient` and `Stream`.

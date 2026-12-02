@@ -1,0 +1,14 @@
+fn train(args: TrainArgs) -> i32 {
+    if args.rank <= 0 {
+        System.Console.Error.WriteLine("Rank must be positive.");
+        return 2;
+    }
+    System.Console.WriteLine($"model={args.model} rank={args.rank} checkpoint={args.checkpoint}");
+    0
+}
+
+fn main(argv: string[]) -> i32 {
+    run_cli(argv, "Configure a training run.") |args| {
+        train(args)
+    }
+}

@@ -1,0 +1,22 @@
+// Generated from the CLI schema.
+use Std::Cli::{command, flag, option, positional, run};
+
+struct TrainArgs {
+    model: string,
+    rank: i32,
+    checkpoint: bool,
+}
+
+fn run_cli(argv: string[], description: string, action: System.Func<TrainArgs, i32>) -> i32 {
+    let cmd = command(description);
+    let arg0 = positional::<string>(cmd, "model", "Model directory");
+    let arg1 = option(cmd, "--rank", 4, "LoRA rank");
+    let arg2 = flag(cmd, "--checkpoint", "Save a training checkpoint");
+    run(cmd, argv) |parsed| {
+        action(TrainArgs {
+            model: unwrap_or(parsed.GetValue::<string>(arg0), ""),
+            rank: parsed.GetValue(arg1),
+            checkpoint: parsed.GetValue(arg2),
+        })
+    }
+}
