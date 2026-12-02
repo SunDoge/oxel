@@ -17,7 +17,7 @@ The packaging script builds the release CLI, bundles the documentation and stand
 
 ## Publishing and platform support
 
-The [release workflow](../.github/workflows/release.yml) opens a release PR on changes to the default branch. Merging a release PR packages the CLI for Linux, macOS and Windows on x86-64 and ARM64. A manual workflow run produces Actions artifacts for preview testing.
+The [release workflow](../.github/workflows/release.yml) opens a release PR on changes to the default branch. Merging a release PR cross-compiles CLI bundles for Linux, macOS and Windows on x86-64 and ARM64 from a Linux runner. A manual workflow run produces Actions artifacts for preview testing.
 
 Plan on building and smoke-testing Native AOT applications on native runners for each supported target. A Linux-to-Windows x64 experiment linked an Oxel program and a Rust static library with the Windows SDK libraries supplied by xwin and `lld-link`. The executable passed its Rust interop assertion under Wine. A Zig-only attempt reached the linker and failed to resolve MSVC runtime symbols required by the official Windows Native AOT libraries.
 

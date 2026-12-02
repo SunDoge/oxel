@@ -78,26 +78,10 @@ jobs:
           printf 'sha=%s\ntag=v%s\n' "$(git rev-parse HEAD)" "$version" >> "$GITHUB_OUTPUT"
 
   package:
-    name: Package ${{ matrix.target }}
+    name: Cross-build six CLI bundles
     needs: source
     if: needs.source.outputs.sha != ''
-    strategy:
-      fail-fast: false
-      matrix: &platforms
-        include:
-          - runner: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-          - runner: macos-15
-            target: aarch64-apple-darwin
-          - runner: windows-2025
-            target: x86_64-pc-windows-msvc
-          - runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     env:
       RUSTUP_TOOLCHAIN: 1.91.0
     steps:
@@ -105,33 +89,65 @@ jobs:
         with:
           ref: ${{ needs.source.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
       - uses: actions/setup-dotnet@v5
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/oxel-dotnet
         with:
           dotnet-version: 10.0.x
-      - name: Install the minimum Rust toolchain for the target
-        run: rustup toolchain install "1.91.0-${{ matrix.target }}" --profile minimal
-      - name: Test the workspace
-        if: github.event_name == 'pull_request' && matrix.target == 'x86_64-unknown-linux-gnu'
-        run: cargo +1.91.0-${{ matrix.target }} test --workspace --locked
-      - name: Build and launch the extracted CLI
-        id: package
+      - uses: jdx/mise-action@v4
+        with:
+          install: false
+      - name: Install Rust targets
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin \
+            x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
+      - name: Download the macOS SDK
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/MacOSX11.3.sdk.tar.xz" \
+            https://github.com/phracker/MacOSX-SDKs/releases/download/11.3/MacOSX11.3.sdk.tar.xz
+          printf '%s  %s\n' cd4f08a75577145b8f05245a2975f7c81401d75e9535dcffbb879ee1deefcbf4 \
+            "$RUNNER_TEMP/MacOSX11.3.sdk.tar.xz" | sha256sum --strict -c
+          tar -xJf "$RUNNER_TEMP/MacOSX11.3.sdk.tar.xz" -C "$RUNNER_TEMP"
+          printf 'SDKROOT=%s/MacOSX11.3.sdk\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Build and verify the CLI bundles
         env:
-          RUSTUP_TOOLCHAIN: 1.91.0-${{ matrix.target }}
-        run: python scripts/package-cli.py target/release-bundle
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mise exec zig@0.15.2 aqua:rust-cross/cargo-zigbuild@0.24.1 -- \
+            python3 scripts/package-cli.py --cross target/release-bundle
       - uses: actions/upload-artifact@v6
         with:
-          name: oxel-${{ matrix.target }}
-          path: target/release-bundle/${{ steps.package.outputs.bundle }}
+          name: oxel-bundles
+          path: target/release-bundle/
           if-no-files-found: error
+          compression-level: 0
+
+  release-tests:
+    name: Test the release source
+    needs: source
+    if: github.event_name == 'pull_request' && needs.source.outputs.sha != ''
+    runs-on: ubuntu-24.04
+    env:
+      RUSTUP_TOOLCHAIN: 1.91.0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/oxel-dotnet
+        with:
+          dotnet-version: 10.0.x
+      - name: Install the minimum Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Test the workspace
+        run: cargo test --workspace --locked
 
   publish:
     name: Publish cross-platform CLI
-    needs: [source, package]
+    needs: [source, package, release-tests]
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     concurrency:
@@ -153,17 +169,16 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          pattern: oxel-*
+          name: oxel-bundles
           path: ${{ env.RELEASE_DIR }}
-          merge-multiple: true
-      - name: Write release checksums
+      - name: Verify release checksums
         working-directory: ${{ env.RELEASE_DIR }}
         shell: bash
         run: |
           shopt -s nullglob
           archives=(oxel-"${RELEASE_TAG#v}"-*.tar.gz oxel-"${RELEASE_TAG#v}"-*.zip)
           test "${#archives[@]}" -eq 6
-          LC_ALL=C sha256sum "${archives[@]}" > SHA256SUMS
+          diff <(printf '%s\n' "${archives[@]}" | sort) <(awk '{print $2}' SHA256SUMS | sort)
           sha256sum --strict -c SHA256SUMS
       - name: Install the minimum Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
@@ -194,22 +209,37 @@ jobs:
           fi
 
   verify-mise:
-    name: Install via mise on ${{ matrix.target }}
+    name: Verify published mise packages
     needs: [source, publish]
-    strategy:
-      fail-fast: false
-      matrix: *platforms
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: jdx/mise-action@v4
         with:
           install: false
-      - name: Install and launch the published binary
-        shell: bash
+          cache: false
+          version: '2026.11.15'
+      - name: Resolve all six assets and launch the Linux CLI
         env:
           RELEASE_TAG: ${{ needs.source.outputs.tag }}
           MISE_USE_VERSIONS_HOST: 'false'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version=${RELEASE_TAG#v}
-          test "$(mise exec "github:$GITHUB_REPOSITORY@$version" -- oxel --version | tr -d '\r')" = "oxel $version"
+          cd "$(mktemp -d)"
+          printf '[tools]\n"github:%s" = "%s"\n' "$GITHUB_REPOSITORY" "$version" > mise.toml
+          mise trust
+          platforms=linux-x64,linux-arm64,macos-x64,macos-arm64,windows-x64,windows-arm64
+          mise lock --platform "$platforms"
+          python3 - "$platforms" <<'PYTHON'
+          import os
+          import sys
+          import tomllib
+
+          with open("mise.lock", "rb") as file:
+              tool, = tomllib.load(file)["tools"]["github:" + os.environ["GITHUB_REPOSITORY"]]
+          actual = {key.removeprefix("platforms.") for key in tool if key.startswith("platforms.")}
+          expected = set(sys.argv[1].split(","))
+          if actual != expected:
+              raise SystemExit(f"Expected mise assets for {expected}, found {actual}")
+          PYTHON
+          test "$(mise exec "github:$GITHUB_REPOSITORY@$version" -- oxel --version)" = "oxel $version"

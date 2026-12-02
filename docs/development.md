@@ -44,7 +44,17 @@ Commits follow Conventional Commits. Run `mise install` for the project tools an
 
 Release-plz runs in Git-only mode. It uses the last `v<version>` tag as the baseline for both Cargo packages and includes compiler changes in the root `CHANGELOG.md`. Each release creates one Git tag and a matching forge release, such as `v0.1.0`. Run `release-plz update` on a clean branch to review version and changelog edits. With the forge and Git credentials configured, run `release-plz release --dry-run` to preview the release. Use `cargo package --workspace --locked` to verify the crate archives separately. [Release-plz Git-only configuration](https://release-plz.dev/docs/config#the-git_only-field)
 
-The [Release workflow](../.github/workflows/release.yml) opens or updates a release PR on pushes to `main`. Merge the release PR to test the workspace, build and smoke-test six CLI archives on native runners, and publish them with a single `SHA256SUMS` on GitHub Releases. The matrix covers Linux (glibc), macOS and Windows on x86-64 and ARM64. Linux and macOS use `.tar.gz` and Windows uses `.zip`. The release workflow verifies installation through `mise exec github:SunDoge/oxel@<version> -- oxel --version` on each platform after publishing. Run the workflow manually to build and test all six bundles and download them from Actions. Enable **Allow GitHub Actions to create and approve pull requests** under **Settings → Actions → General** so the workflow's `GITHUB_TOKEN` can create the PR. [Release-plz GitHub setup](https://release-plz.dev/docs/github/quickstart)
+The [Release workflow](../.github/workflows/release.yml) opens or updates a release PR on pushes to `main`. Merging the PR runs workspace tests alongside the Linux cross-build, then publishes six CLI archives with `SHA256SUMS` on GitHub Releases. The build uses `cargo zigbuild` for x86-64 and ARM64 on Linux (glibc 2.28), macOS, and Windows (MinGW LLVM). It checks each extracted binary's architecture and runs the Linux x64 CLI against the Hello and unit test examples. The post-release job checks mise asset selection for all six platforms and installs and launches the Linux x64 CLI. Run the workflow manually to download preview archives from Actions. Enable **Allow GitHub Actions to create and approve pull requests** so the workflow can create the release PR. [Release-plz GitHub setup](https://release-plz.dev/docs/github/quickstart)
+
+For the same cross-build locally on Linux x86-64, install Rust 1.91.0, the .NET 10 runtime, Python 3.11 or newer, and the `file` utility. Set `SDKROOT` to an extracted macOS SDK. The workflow uses SDK 11.3.
+
+```sh
+export RUSTUP_TOOLCHAIN=1.91.0
+rustup target add aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin \
+  x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
+mise exec zig@0.15.2 aqua:rust-cross/cargo-zigbuild@0.24.1 -- \
+  python3 scripts/package-cli.py --cross target/release-bundle
+```
 
 To create and test the native bundle locally, install Rust 1.91.0, the .NET 10 runtime and Python 3.11 or newer.
 
