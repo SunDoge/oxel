@@ -58,7 +58,9 @@ def package(output_dir):
         smoke = work / "smoke"
         smoke.mkdir()
         for example in ("hello.oxel", "unit_tests.oxel"):
-            shutil.copy2(ROOT / "examples" / example, smoke)
+            # Git on Windows may check fixtures out with CRLF; fmt expects LF.
+            source = (ROOT / "examples" / example).read_text(encoding="utf-8")
+            (smoke / example).write_text(source, encoding="utf-8", newline="\n")
 
         actual_version = output(cli, "--version", cwd=smoke)
         if actual_version != f"oxel {version}":
