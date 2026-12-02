@@ -1,6 +1,6 @@
 # Oxel
 
-Oxel is a statically typed language for .NET with Rust-inspired syntax. Its Rust compiler emits CIL for CoreCLR and supports Native AOT publishing through the .NET SDK.
+Oxel is a statically typed language for .NET with Rust-inspired syntax. Use NuGet libraries directly and generate native bindings from C headers or Rust C ABI exports with `oxel bindgen`. Its Rust compiler emits CIL for CoreCLR and supports Native AOT publishing through the .NET SDK.
 
 The 0.1.0 preview is being tested with RXLA inference workloads. See [project status](docs/status.md) for the verification and release handoff.
 

@@ -1,7 +1,8 @@
-//! Generate Oxel declarations for the explicit C ABI of a Rust source file.
+//! Generate Oxel declarations from native C ABI sources.
 
 mod bridge;
 mod extended;
+mod header;
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
@@ -35,29 +36,47 @@ pub(super) fn run(inputs: BindgenInputs, format: Format) -> ExitCode {
         );
     }
 
-    let rust = match fs::read_to_string(&source) {
-        Ok(rust) => rust,
+    let header = source.extension().is_some_and(|ext| ext == "h");
+    if header && rust_output.is_some() {
+        return format.error(&source, ERROR, "--rust-output requires a Rust input");
+    }
+    let contents = match fs::read_to_string(&source) {
+        Ok(contents) => contents,
         Err(error) => {
             return format.error(
                 &source,
                 ERROR,
-                format!("could not read Rust ABI source: {error}"),
+                format!("could not read native ABI source: {error}"),
             );
         }
     };
-    let abi = rust.strip_prefix('\u{feff}').unwrap_or(&rust);
-    let bindings = match generate(abi, &library, rust_output.is_some()) {
+    let abi = contents.strip_prefix('\u{feff}').unwrap_or(&contents);
+    let generated = if header {
+        match header::generate(&source, &library) {
+            Ok(oxel) => Ok(Bindings {
+                oxel,
+                rust: String::new(),
+            }),
+            Err((span, message)) => {
+                format.print(&source, &contents, &Diagnostic::new(ERROR, span, message));
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        generate(abi, &library, rust_output.is_some())
+    };
+    let bindings = match generated {
         Ok(bindings) => bindings,
         Err(error) => {
             let range = error.span().byte_range();
-            let bom = rust.len() - abi.len();
+            let bom = contents.len() - abi.len();
             let span = Span {
                 start: range.start + bom,
                 end: range.end + bom,
             };
             format.print(
                 &source,
-                &rust,
+                &contents,
                 &Diagnostic::new(ERROR, span, error.to_string()),
             );
             return ExitCode::FAILURE;
@@ -75,7 +94,7 @@ pub(super) fn run(inputs: BindgenInputs, format: Format) -> ExitCode {
             return format.error(
                 path,
                 ERROR,
-                "the binding output cannot overwrite the Rust ABI source",
+                "the binding output cannot overwrite the ABI source",
             );
         }
     }

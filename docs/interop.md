@@ -194,7 +194,13 @@ static = ["target/release/libmy_library.a"]
 
 Set the Rust library's `crate-type = ["cdylib", "staticlib"]` and build it for the host. Use `--library my_library` with `oxel bindgen`. `oxel run` and `oxel compile` pick the dynamic library. `oxel publish` resolves the same P/Invoke imports directly against the listed archives and leaves the paired dynamic library out of the bundle. On Windows, list the Rust static `.lib` and use the corresponding dynamic `.dll`. Paths are relative to the manifest. Include any required transitive static archives in link order. System libraries may still be dynamic. [Native AOT direct calls and linking](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/interop)
 
-### Generate bindings from Rust
+## Generate bindings from a C header
+
+Run `oxel bindgen api.h --library my_library -o api.ffi.oxel` and include the generated file in the project's sources. The CLI runs Clang from `PATH` in C17 mode during generation. Use the Clang environment and headers matching the native library's ABI. The resulting application uses the usual CLR native loader.
+
+This header importer handles fixed external function prototypes in the input header, including scalar typedefs from included headers. Supported signatures use signed and unsigned integer types, float, double, void returns and ordinary data pointers. Data pointers are opaque `nint` addresses; the caller follows the library's ownership and lifetime rules. Header guards and preprocessing use Clang. Use explicit `(void)` for a zero-argument function. Variadic calls, callbacks and by-value structs require a wrapper with a supported signature. Only declarations from the input header are exported. Rust crates can alternatively use the annotated Rust input below.
+
+## Generate bindings from Rust
 
 Run `oxel bindgen path/to/abi.rs --library my_library -o path/to/library.ffi.oxel` to generate Oxel source from a single Rust ABI file. The library name is the name that CoreCLR or Native AOT resolves when the generated code makes a call. Omit `-o` to write the bindings to standard output. Add the generated file to the application's `sources` and package the Rust `cdylib` with `native_libraries`.
 
@@ -277,7 +283,7 @@ oxel bindgen examples/rust_bindgen/abi.rs --library oxel_rust_math \
 oxel run --manifest-path examples/rust_bindgen/oxel.toml
 ```
 
-#### Rust buffers and callbacks
+### Rust buffers and callbacks
 
 The Rust count must immediately follow its pointer and use `usize`, `u32`, or `u64`. The generator selects the corresponding Oxel declaration modifier, such as `buffer`, `buffer32`, or `buffer64`. Oxel passes the array's element count automatically. The mutable forms also expose writes to the caller. Rust must use these buffers only during the call and leave them untouched for the read-only form. An empty buffer has count zero and must never be dereferenced.
 

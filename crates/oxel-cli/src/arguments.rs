@@ -53,7 +53,7 @@ enum Command {
     Publish(BuildInputs),
     /// Restore SDK dependencies and write the NuGet lock file.
     Restore(RestoreInputs),
-    /// Generate Oxel native bindings from Rust C ABI exports.
+    /// Generate Oxel native bindings from a C header or Rust C ABI exports.
     Bindgen(BindgenInputs),
     /// Start the language server over stdio.
     Lsp(EditorInputs),
@@ -128,7 +128,7 @@ struct RestoreInputs {
 
 #[derive(Args)]
 pub(super) struct BindgenInputs {
-    /// Rust source file containing the C ABI exports.
+    /// C header (.h) or Rust source file containing C ABI exports.
     pub source: PathBuf,
     /// Library name as used by the CLR loader.
     #[usage(long)]
@@ -272,7 +272,7 @@ pub(super) fn parse() -> Result<Options, ExitCode> {
             if parsed.framework || parsed.locked || parsed.manifest_path.is_some() {
                 return Err(usage_error(
                     format,
-                    "bindgen reads a Rust source file and does not use project or SDK flags",
+                    "bindgen reads a native ABI source file and does not use project or SDK flags",
                 ));
             }
             (Action::Bindgen(inputs), BuildInputs::default())
