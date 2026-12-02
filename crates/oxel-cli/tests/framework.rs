@@ -21,6 +21,39 @@ const EXAMPLE: &str = include_str!("../../../examples/file_lines.oxel");
 const ENUM_EXAMPLE: &str = include_str!("../../../examples/enum_interop.oxel");
 
 #[test]
+fn function_types_share_clr_delegate_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.oxel");
+    fs::write(
+        &path,
+        r#"
+        fn adapt(f: System.Func<i32, i32>) -> fn(i32) -> i32 { f }
+        fn main() {
+            let offset = 7;
+            let f: fn(i32) -> i32 = |n| { n + offset };
+            let g = adapt(f);
+            let emit: fn(i32) -> void = |n| { println(n); };
+            let a: System.Action<i32> = emit;
+            let nested: fn(fn(i32)) = |sink| { sink(42); };
+            nested(a);
+            let tick: fn() = || { println(g(3)); };
+            tick();
+        }
+    "#,
+    )
+    .unwrap();
+    assert_eq!(
+        success(oxel(dir.path(), &["run", "--framework", "main.oxel"])),
+        "42\n10\n"
+    );
+    let parameters = ["i32"; 17].join(", ");
+    fs::write(path, format!("fn main() {{ let f: fn({parameters}); }}")).unwrap();
+    let error = oxel(dir.path(), &["check", "--framework", "main.oxel"]);
+    assert!(!error.status.success());
+    assert!(String::from_utf8_lossy(&error.stderr).contains("at most 16 parameters"));
+}
+
+#[test]
 fn iterates_a_public_nested_clr_value_type() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

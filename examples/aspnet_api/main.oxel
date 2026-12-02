@@ -3,7 +3,6 @@ use Microsoft::AspNetCore::Http::{IResult, Results};
 use System::Collections::Generic::Dictionary;
 use System::Threading::CancellationToken;
 use System::Threading::Tasks::Task;
-use System::Func;
 
 fn sum_response(sum: i32) -> IResult {
     let result = new Dictionary<string, i32>();
@@ -14,15 +13,15 @@ fn sum_response(sum: i32) -> IResult {
 fn main(args: string[]) {
     let app = Web::app(args);
 
-    Web::get::<Func<IResult>>(app, "/health") { Results.Ok("ok") };
+    Web::get::<fn() -> IResult>(app, "/health") { Results.Ok("ok") };
 
-    let add: Func<i32, i32, CancellationToken, Task<IResult>> = (async |left, right, aborted| {
+    let add: fn(i32, i32, CancellationToken) -> Task<IResult> = (async |left, right, aborted| {
         Task.Delay(1, aborted).await;
         sum_response(left + right)
     });
     Web::get(app, "/add/{left:int}/{right:int}", add);
 
-    Web::post::<Func<i32[], IResult>>(app, "/sum") |values| {
+    Web::post::<fn(i32[]) -> IResult>(app, "/sum") |values| {
         let mut total = 0;
         for value in values {
             total += value;

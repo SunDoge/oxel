@@ -67,7 +67,7 @@ register ordinary Minimal API delegates:
 
 ```rust
 let app = Web::app(args);
-Web::get::<Func<IResult>>(app, "/health") { Results.Ok("ok") };
+Web::get::<fn() -> IResult>(app, "/health") { Results.Ok("ok") };
 app.Run();
 ```
 

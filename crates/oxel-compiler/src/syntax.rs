@@ -1612,6 +1612,37 @@ impl<'src> Parser<'src, '_> {
 
     fn type_path(&mut self, depth: usize) -> Parsed<Path<'src>> {
         self.nesting(depth)?;
+        if let Some(keyword) = self.take(Fn) {
+            self.expect(LeftParen, "'('")?;
+            let mut arguments = self.list(RightParen, "')'", |p| p.type_path(depth + 1))?;
+            if arguments.len() > 16 {
+                return Err(Diagnostic::new(
+                    "E0205",
+                    keyword.span,
+                    "a function type supports at most 16 parameters",
+                ));
+            }
+            let mut name = "System.Action";
+            let mut end = self.tokens[self.pos - 1].span.end;
+            if self.take(Arrow).is_some() {
+                let result = self.type_path(depth + 1)?;
+                end = result.span.end;
+                if !(result.suffixes.is_empty()
+                    && result.type_arguments.is_empty()
+                    && matches!(
+                        result.segments.as_slice(),
+                        [("void", _)] | [("System", _), ("Void", _)]
+                    ))
+                {
+                    arguments.push(result);
+                    name = "System.Func";
+                }
+            }
+            let mut path = Path::single(name, keyword.span);
+            path.span.end = end;
+            path.type_arguments = arguments;
+            return self.type_suffixes(path, depth);
+        }
         let mut path = self.path()?;
         if let Some(open) = self.take(Less) {
             self.mark(open.span.start, Role::AngleOpen);
@@ -1623,6 +1654,9 @@ impl<'src> Parser<'src, '_> {
     }
 
     fn conversion_type(&mut self, depth: usize) -> Parsed<Path<'src>> {
+        if self.peek() == Fn {
+            return self.type_path(depth);
+        }
         let mut path = self.path()?;
         // After a conversion, a bare '<' can start a comparison.
         if self.peek() == Less && self.shift_operator().is_none() && self.has_type_argument_list() {
@@ -1664,6 +1698,7 @@ impl<'src> Parser<'src, '_> {
 
     fn has_type_argument_list(&self) -> bool {
         let mut depth = 0;
+        let mut parameter_lists = 0;
         let mut tokens = self.tokens[self.pos..].iter();
         while let Some(token) = tokens.next() {
             match token.kind {
@@ -1678,7 +1713,11 @@ impl<'src> Parser<'src, '_> {
                     if tokens
                         .next()
                         .is_some_and(|token| token.kind == RightBracket) => {}
-                Name | Dot | Comma | Question => {}
+                Fn if tokens.next().is_some_and(|token| token.kind == LeftParen) => {
+                    parameter_lists += 1;
+                }
+                RightParen if parameter_lists > 0 => parameter_lists -= 1,
+                Name | Dot | DoubleColon | Comma | Question | Arrow => {}
                 _ => return false,
             }
         }

@@ -208,3 +208,35 @@ async fn example() {
           (escape)
           (interpolated_text)
           (escape))))))
+
+==================
+Function types in signatures
+==================
+
+fn map(callback: fn(i32[]) -> i32, emit: fn(i32)) -> fn() -> i32 {}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type
+          (function_type
+            (type
+              (primitive_type))
+            (type
+              (primitive_type)))))
+      (parameter
+        (identifier)
+        (type
+          (function_type
+            (type
+              (primitive_type))))))
+    (type
+      (function_type
+        (type
+          (primitive_type))))
+    (block)))

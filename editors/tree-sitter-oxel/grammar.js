@@ -94,11 +94,16 @@ module.exports = grammar({
     ),
     _bound: $ => choice($.type, "struct", seq("new", "(", ")")),
     type_arguments: $ => seq("<", commaList($.type), ">"),
-    type: $ => seq(
-      field("name", choice($.primitive_type, $.path)),
-      optional($.type_arguments),
+    type: $ => prec.right(seq(
+      choice(
+        seq(field("name", choice($.primitive_type, $.path)), optional($.type_arguments)),
+        $.function_type,
+      ),
       repeat(choice("?", seq("[", "]"))),
-    ),
+    )),
+    function_type: $ => prec.right(seq(
+      "fn", "(", commaList($.type), ")", optional(seq("->", field("result", $.type))),
+    )),
     path: $ => seq($.identifier, repeat(seq(choice("::", "."), $.identifier))),
     primitive_type: _ => choice(
       "bool", "char", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64",

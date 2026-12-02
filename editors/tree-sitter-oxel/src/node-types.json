@@ -436,6 +436,32 @@
     }
   },
   {
+    "type": "function_type",
+    "named": true,
+    "fields": {
+      "result": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "type",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "identifier",
     "named": true,
     "fields": {}
@@ -888,7 +914,7 @@
     "fields": {
       "name": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "path",
@@ -905,6 +931,10 @@
       "multiple": false,
       "required": false,
       "types": [
+        {
+          "type": "function_type",
+          "named": true
+        },
         {
           "type": "type_arguments",
           "named": true

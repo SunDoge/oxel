@@ -296,7 +296,8 @@ fn tight_space(left: Piece<'_>, right: Piece<'_>) -> bool {
         return left.role != Role::ForIn
             && (matches!(
                 left_kind,
-                Name | New
+                Name | Fn
+                    | New
                     | RightParen
                     | RightBracket
                     | RightBrace
