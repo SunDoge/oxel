@@ -4,6 +4,19 @@ Oxel is a statically typed language for .NET with Rust-inspired syntax. Use NuGe
 
 The 0.1.0 preview is being tested with RXLA inference workloads. See [project status](docs/status.md) for the verification and release handoff.
 
+## Install
+
+Install the CLI from [GitHub Releases](https://github.com/SunDoge/oxel/releases)
+with [mise](https://mise.jdx.dev/):
+
+```sh
+mise use -g github:SunDoge/oxel
+oxel --version
+```
+
+Install .NET 10 separately to run Oxel programs, or the .NET 10 SDK to compile
+against framework references and publish Native AOT apps.
+
 ## Quick start
 
 Install Rust 1.91 or later and the .NET 10 SDK. From the repository root, run the example:

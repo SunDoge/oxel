@@ -1,6 +1,7 @@
 name: Release
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -38,55 +39,126 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  publish:
-    name: Build and publish Linux x86-64 CLI
+  source:
+    name: Select release source
     if: >-
-      github.event_name == 'pull_request' &&
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
       github.event.pull_request.merged &&
       github.event.pull_request.base.ref == github.event.repository.default_branch &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.event.pull_request.head.ref, 'release-plz-')
+      startsWith(github.event.pull_request.head.ref, 'release-plz-'))
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      tag: ${{ steps.source.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve source and version
+        id: source
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ -n "$PR_HEAD" ]] && git merge-base --is-ancestor "$PR_HEAD" HEAD; then
+            git switch --detach "$PR_HEAD"
+          fi
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "oxel-cli") | .version')
+          printf 'sha=%s\ntag=v%s\n' "$(git rev-parse HEAD)" "$version" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package ${{ matrix.target }}
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix: &platforms
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: 1.91.0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v5
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/oxel-dotnet
+        with:
+          dotnet-version: 10.0.x
+      - name: Install the minimum Rust toolchain for the target
+        run: rustup toolchain install "1.91.0-${{ matrix.target }}" --profile minimal
+      - name: Test the workspace
+        if: github.event_name == 'pull_request' && matrix.target == 'x86_64-unknown-linux-gnu'
+        run: cargo +1.91.0-${{ matrix.target }} test --workspace --locked
+      - name: Build and launch the extracted CLI
+        id: package
+        env:
+          RUSTUP_TOOLCHAIN: 1.91.0-${{ matrix.target }}
+        run: python scripts/package-cli.py target/release-bundle
+      - uses: actions/upload-artifact@v6
+        with:
+          name: oxel-${{ matrix.target }}
+          path: target/release-bundle/${{ steps.package.outputs.bundle }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish cross-platform CLI
+    needs: [source, package]
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     concurrency:
-      group: oxel-publish-${{ github.event.pull_request.number }}
+      group: oxel-publish-${{ needs.source.outputs.tag }}
       cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: read
     env:
       RUSTUP_TOOLCHAIN: 1.91.0
-      MERGE_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+      RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      SOURCE_COMMIT: ${{ needs.source.outputs.sha }}
+      RELEASE_DIR: target/release-bundle
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-dotnet@v5
-        env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/oxel-dotnet
+      - uses: actions/download-artifact@v7
         with:
-          dotnet-version: 10.0.x
+          pattern: oxel-*
+          path: ${{ env.RELEASE_DIR }}
+          merge-multiple: true
+      - name: Write release checksums
+        working-directory: ${{ env.RELEASE_DIR }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          archives=(oxel-"${RELEASE_TAG#v}"-*.tar.gz oxel-"${RELEASE_TAG#v}"-*.zip)
+          test "${#archives[@]}" -eq 6
+          LC_ALL=C sha256sum "${archives[@]}" > SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
       - name: Install the minimum Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - name: Select the source that release-plz will tag
-        id: source
-        shell: bash
-        env:
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          if git merge-base --is-ancestor "$PR_HEAD" "$MERGE_COMMIT"; then
-            git switch --detach "$PR_HEAD"
-          fi
-          printf 'sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Test the workspace
-        run: cargo test --workspace --locked
-      - name: Build and verify the Linux bundle
-        id: package
-        shell: bash
-        run: bash scripts/package-cli.sh target/release-bundle
-      - name: Restore the merge commit for release-plz
-        run: git switch --detach "$MERGE_COMMIT"
       - name: Create the release draft with release-plz
         uses: release-plz/action@v0.5
         with:
@@ -94,24 +166,42 @@ jobs:
           version: 0.4.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Attach the bundle and publish the draft
+      - name: Attach the bundles and publish the draft
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.package.outputs.tag }}
-          RELEASE_BUNDLE: ${{ steps.package.outputs.bundle }}
-          RELEASE_DIR: target/release-bundle
-          SOURCE_COMMIT: ${{ steps.source.outputs.sha }}
         run: |
           git fetch origin "refs/tags/$RELEASE_TAG"
           test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$SOURCE_COMMIT"
-          if [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" == "true" ]]; then
-            gh release upload "$RELEASE_TAG" "$RELEASE_DIR/$RELEASE_BUNDLE" "$RELEASE_DIR/SHA256SUMS" --clobber
-            gh release edit "$RELEASE_TAG" --verify-tag --draft=false
+          cd -- "$RELEASE_DIR"
+          if [[ "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == true ]]; then
+            gh release upload "$RELEASE_TAG" ./*.tar.gz ./*.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft=false
           else
-            mkdir "$RELEASE_DIR/published"
-            gh release download "$RELEASE_TAG" --pattern "$RELEASE_BUNDLE" --pattern SHA256SUMS --dir "$RELEASE_DIR/published"
-            cd "$RELEASE_DIR/published"
-            cmp SHA256SUMS "$RELEASE_DIR/SHA256SUMS"
-            sha256sum -c SHA256SUMS
+            mkdir published
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'oxel-*' --pattern SHA256SUMS --dir published
+            diff <(awk '{print $2}' SHA256SUMS | sort) <(awk '{print $2}' published/SHA256SUMS | sort)
+            cd published
+            sha256sum --strict -c SHA256SUMS
           fi
+
+  verify-mise:
+    name: Install via mise on ${{ matrix.target }}
+    needs: [source, publish]
+    strategy:
+      fail-fast: false
+      matrix: *platforms
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: jdx/mise-action@v4
+        with:
+          install: false
+      - name: Install and launch the published binary
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.source.outputs.tag }}
+          MISE_USE_VERSIONS_HOST: 'false'
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=${RELEASE_TAG#v}
+          test "$(mise exec "github:$GITHUB_REPOSITORY@$version" -- oxel --version | tr -d '\r')" = "oxel $version"

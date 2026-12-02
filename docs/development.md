@@ -44,12 +44,12 @@ Commits follow Conventional Commits. Run `mise install` for the project tools an
 
 Release-plz runs in Git-only mode. It uses the last `v<version>` tag as the baseline for both Cargo packages and includes compiler changes in the root `CHANGELOG.md`. Each release creates one Git tag and a matching forge release, such as `v0.1.0`. Run `release-plz update` on a clean branch to review version and changelog edits. With the forge and Git credentials configured, run `release-plz release --dry-run` to preview the release. Use `cargo package --workspace --locked` to verify the crate archives separately. [Release-plz Git-only configuration](https://release-plz.dev/docs/config#the-git_only-field)
 
-The [Release workflow](../.github/workflows/release.yml) opens or updates a release PR on pushes to `main`. Merge the release PR to test the workspace, build and verify the Linux x86-64 CLI bundle, and publish it with its SHA-256 checksum on GitHub Releases. Enable **Allow GitHub Actions to create and approve pull requests** under **Settings → Actions → General** so the workflow's `GITHUB_TOKEN` can create the PR. [Release-plz GitHub setup](https://release-plz.dev/docs/github/quickstart)
+The [Release workflow](../.github/workflows/release.yml) opens or updates a release PR on pushes to `main`. Merge the release PR to test the workspace, build and smoke-test six CLI archives on native runners, and publish them with a single `SHA256SUMS` on GitHub Releases. The matrix covers Linux (glibc), macOS and Windows on x86-64 and ARM64. Linux and macOS use `.tar.gz` and Windows uses `.zip`. The release workflow verifies installation through `mise exec github:SunDoge/oxel@<version> -- oxel --version` on each platform after publishing. Run the workflow manually to build and test all six bundles and download them from Actions. Enable **Allow GitHub Actions to create and approve pull requests** under **Settings → Actions → General** so the workflow's `GITHUB_TOKEN` can create the PR. [Release-plz GitHub setup](https://release-plz.dev/docs/github/quickstart)
 
-To create and test the same bundle locally, use Linux x86-64 with Rust 1.91.0, the .NET 10 runtime, and `jq`.
+To create and test the native bundle locally, install Rust 1.91.0, the .NET 10 runtime and Python 3.11 or newer.
 
 ```sh
-RUSTUP_TOOLCHAIN=1.91.0 bash scripts/package-cli.sh
+python scripts/package-cli.py
 ```
 
 The archive and checksum are written to `target/preview`. Pass an output directory as the first argument to choose another location.
