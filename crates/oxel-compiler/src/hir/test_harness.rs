@@ -21,7 +21,13 @@ pub(super) fn runner<'src>(
     let load = |index, ty| expr(ExprKind::Load(Value::Local(index)), ty);
     let print = |value: Expr| {
         Statement::Discard(expr(
-            ExprKind::Call(Target::WriteLine(Some(value.ty)), vec![value]),
+            ExprKind::Call(
+                Target::ConsoleWrite {
+                    newline: true,
+                    overload: Some(value.ty),
+                },
+                vec![value],
+            ),
             Type::Void,
         ))
     };

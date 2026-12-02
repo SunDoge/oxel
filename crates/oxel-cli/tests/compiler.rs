@@ -454,6 +454,53 @@ fn stdout(output: Output) -> String {
 }
 
 #[test]
+fn console_shorthands() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("console.oxel");
+    fs::write(
+        &source,
+        r#"
+        fn main() {
+            print("answer=");
+            print(42);
+            println('!');
+            println();
+            let boxed: object = true;
+            print(boxed);
+            print(null);
+            println($" {7}");
+        }
+    "#,
+    )
+    .unwrap();
+    assert_eq!(
+        stdout(cli(folder.path(), "run", &source)).replace("\r\n", "\n"),
+        "answer=42!\n\nTrue 7\n"
+    );
+    fs::write(
+        &source,
+        "fn println(x: i32) { print(x + 1); } fn main() { println(3); }",
+    )
+    .unwrap();
+    assert_eq!(stdout(cli(folder.path(), "run", &source)), "4");
+
+    for call in [
+        "print()",
+        "println(1, 2)",
+        "print::<i32>(1)",
+        "print(println())",
+    ] {
+        fs::write(&source, format!("fn main() {{ {call}; }}")).unwrap();
+        let result = cli(folder.path(), "check", &source);
+        assert!(!result.status.success(), "{call}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("E0205"),
+            "{call}"
+        );
+    }
+}
+
+#[test]
 fn hello_smoke_test() {
     let folder = tempfile::tempdir().unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/hello.oxel");

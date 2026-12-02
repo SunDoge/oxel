@@ -21,7 +21,7 @@ fn add(a: i32, b: i32) -> i32 {
 
 fn main() {
     let result = add(10, 20);
-    System.Console.WriteLine(result);
+    println(result);
 }
 ```
 

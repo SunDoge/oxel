@@ -4,6 +4,7 @@
 
 | Task | Usual spelling |
 |---|---|
+| Write to stdout | `print(value)` writes inline, `println(value)` appends a newline, and `println()` writes a blank line |
 | Bind a value | `let x = value;` and `let mut x = value;` when the binding needs reassignment |
 | Return a value | A tail expression for the usual result, `return` for an early exit |
 | Represent absence or failure | `Option<T>` and `Result<T, E>` in Oxel APIs, `?` to propagate, `match` to handle cases |
@@ -27,7 +28,7 @@ fn main() {
     if result < 0 {
         result = -result;
     }
-    System.Console.WriteLine(result);
+    println(result);
 }
 ```
 

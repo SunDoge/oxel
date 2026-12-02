@@ -551,6 +551,7 @@ pub(super) struct Tables<'refs> {
     volatile_type: Option<u32>,
     in_attribute_type: Option<u32>,
     create_instance: Option<u32>,
+    console_writes: HashMap<Type, u32>,
     string_from_object: Option<u32>,
     error_writer_members: Option<(u32, u32)>,
     string_array_concat: Option<u32>,
@@ -714,6 +715,7 @@ impl<'refs> Tables<'refs> {
             volatile_type: None,
             in_attribute_type: None,
             create_instance: None,
+            console_writes: HashMap::new(),
             string_from_object: None,
             error_writer_members: None,
             string_array_concat: None,
@@ -1434,6 +1436,16 @@ impl<'refs> Tables<'refs> {
                 bounds: constraints,
             });
         }
+    }
+
+    pub(super) fn console_write(&mut self, ty: Type) -> u32 {
+        if let Some(&token) = self.console_writes.get(&ty) {
+            return token;
+        }
+        let signature = self.method_signature(&[ty], Type::Void, Invocation::Static, 0);
+        let token = MEMBER_REF | self.push_member(2, "Write", signature);
+        self.console_writes.insert(ty, token);
+        token
     }
 
     pub(super) fn string_from_object(&mut self) -> u32 {

@@ -1323,7 +1323,10 @@ pub(crate) enum Value {
 
 pub(crate) enum Target {
     Function(usize, Box<[Type]>),
-    WriteLine(Option<Type>),
+    ConsoleWrite {
+        newline: bool,
+        overload: Option<Type>,
+    },
     ErrorWriter,
     WriteErrorLine,
     AssertionException,
@@ -5174,19 +5177,31 @@ impl<'a, 'src> Checker<'a, 'src> {
             [("assert", _)] if named_function.is_none() => {
                 return self.assertion(path.span, type_arguments, args);
             }
-            _ if named_function.is_none() && qualified == "System.Console.WriteLine" => {
+            _ if named_function.is_none()
+                && matches!(
+                    qualified.as_ref(),
+                    "print" | "println" | "System.Console.WriteLine"
+                ) =>
+            {
+                let name = qualified.as_ref();
+                let newline = name != "print";
                 if !type_arguments.is_empty() {
                     return Err(Diagnostic::new(
                         "E0205",
                         path.span,
-                        "System.Console.WriteLine does not accept type arguments",
+                        format!("{name} does not accept type arguments"),
                     ));
                 }
-                if args.len() > 1 {
+                if args.len() > 1 || (!newline && args.is_empty()) {
+                    let arity = if newline {
+                        "zero or one argument"
+                    } else {
+                        "one argument"
+                    };
                     return Err(Diagnostic::new(
                         "E0205",
                         path.span,
-                        "System.Console.WriteLine expects zero or one argument",
+                        format!("{name} expects {arity}"),
                     ));
                 }
                 let mut typed = args
@@ -5199,7 +5214,7 @@ impl<'a, 'src> Checker<'a, 'src> {
                             return Err(Diagnostic::new(
                                 "E0205",
                                 arg.span,
-                                "System.Console.WriteLine requires a value argument",
+                                format!("{name} requires a value argument"),
                             ));
                         }
                         Type::Never => None,
@@ -5226,7 +5241,7 @@ impl<'a, 'src> Checker<'a, 'src> {
                 };
                 if typed.is_empty() || overload.is_some() {
                     self.record_clr_call(
-                        "System.Console.WriteLine",
+                        name,
                         path.span,
                         overload.map(|ty| (ArgumentMode::Value, ty)),
                         Type::Void,
@@ -5234,7 +5249,11 @@ impl<'a, 'src> Checker<'a, 'src> {
                         false,
                     );
                 }
-                (Target::WriteLine(overload), typed, Type::Void)
+                (
+                    Target::ConsoleWrite { newline, overload },
+                    typed,
+                    Type::Void,
+                )
             }
             [.., (name, span)] if named_function.is_some() => {
                 let index = named_function.expect("named function");

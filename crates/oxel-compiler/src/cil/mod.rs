@@ -868,7 +868,16 @@ impl<'a, 'refs> Body<'a, 'refs> {
                         self.token_instruction(0x73, ASSERTION_EXCEPTION_CTOR); // newobj
                         return;
                     }
-                    Target::WriteLine(ty) => {
+                    Target::ConsoleWrite {
+                        newline: false,
+                        overload,
+                    } => self
+                        .metadata
+                        .console_write(overload.expect("checked print argument")),
+                    Target::ConsoleWrite {
+                        newline: true,
+                        overload: ty,
+                    } => {
                         let index = WRITE_LINE_OVERLOADS
                             .iter()
                             .position(|candidate| candidate == ty)
