@@ -50,10 +50,10 @@ fn main() {
     let labels = new System.Collections.Generic.List<string?>();
     labels.Add(find_name(names, "Grace"));
     labels.Add(Option.None);
-    System.Console.WriteLine(unwrap_or(labels[0], "unexpected"));
-    System.Console.WriteLine(unwrap_or(labels[1], "empty label"));
+    System.Console.WriteLine(labels[0].unwrap_or("unexpected"));
+    System.Console.WriteLine(labels[1].unwrap_or("empty label"));
     labels[1] = Option.Some("Ada");
-    System.Console.WriteLine(unwrap_or(labels[1], "unexpected"));
+    System.Console.WriteLine(labels[1].unwrap_or("unexpected"));
 
     let values = new System.Collections.Generic.List<i32?>();
     values.Add({
@@ -61,7 +61,7 @@ fn main() {
         number
     });
     values.Add(empty);
-    System.Console.WriteLine(unwrap_or(values[0], 99));
+    System.Console.WriteLine(values[0].unwrap_or(99));
     System.Console.WriteLine(values[1].HasValue);
     System.Console.WriteLine(calls);
 

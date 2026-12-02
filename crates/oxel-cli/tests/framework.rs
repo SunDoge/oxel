@@ -1419,7 +1419,7 @@ fn nullable_values_use_clr_storage_and_lazy_fallbacks() {
             let some = if true { 30 } else { null };
             let none = new System.Nullable<i32>();
             let mut evals = 0;
-            let present = unwrap_or_else({ evals += 1; some }, { evals += 1; 9 });
+            let present = ({ evals += 1; some }).unwrap_or_else({ evals += 1; 9 });
             System.Console.WriteLine(present);
             System.Console.WriteLine(evals);
             System.Console.WriteLine(unwrap_or(none, 20));
@@ -1435,7 +1435,10 @@ fn nullable_values_use_clr_storage_and_lazy_fallbacks() {
             let values = new i32?[2];
             values[1] = 40;
             System.Console.WriteLine(values[0] == null);
-            System.Console.WriteLine(unwrap_or(values[1], 0));
+            System.Console.WriteLine(values[1].unwrap_or({ evals += 1; 0 }));
+            let names = new string?[1];
+            System.Console.WriteLine(names[0].unwrap_or_else({ evals += 1; "missing" }));
+            System.Console.WriteLine(evals);
         }
     "#;
     fs::write(project.join("main.oxel"), source).unwrap();
@@ -1443,7 +1446,7 @@ fn nullable_values_use_clr_storage_and_lazy_fallbacks() {
     assert_eq!(
         result.lines().collect::<Vec<_>>(),
         [
-            "30", "1", "20", "False", "30", "25", "10", "True", "True", "40"
+            "30", "1", "20", "False", "30", "25", "10", "True", "True", "40", "missing", "3"
         ]
     );
 

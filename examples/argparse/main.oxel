@@ -11,7 +11,7 @@ fn main(args: string[]) -> i32 {
             System.Console.Error.WriteLine("Rank must be positive.");
             return 2;
         }
-        let path = unwrap_or(values.GetValue::<string>(model), "");
+        let path = values.GetRequiredValue::<string>(model);
         let checkpoint = values.GetValue(save);
         System.Console.WriteLine($"model={path} rank={size} checkpoint={checkpoint}");
         0

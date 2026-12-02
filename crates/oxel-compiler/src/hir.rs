@@ -5577,7 +5577,9 @@ impl<'a, 'src> Checker<'a, 'src> {
             return Ok((receiver.kind, receiver.ty));
         }
         if matches!(method, "unwrap_or" | "unwrap_or_else")
-            && self.standard_carrier_payload(receiver.ty).is_some()
+            && (receiver.ty.is_nullable()
+                || self.types.nullable_underlying(receiver.ty).is_some()
+                || self.standard_carrier_payload(receiver.ty).is_some())
         {
             if !type_arguments.is_empty() {
                 return Err(Diagnostic::new(

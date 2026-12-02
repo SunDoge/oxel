@@ -1,5 +1,5 @@
 fn with_default<T: struct>(value: T?, fallback: T) -> T {
-    unwrap_or(value, fallback)
+    value.unwrap_or(fallback)
 }
 
 fn lookup(found: bool) -> i32? {

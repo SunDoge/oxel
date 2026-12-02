@@ -2,12 +2,8 @@
 struct TrainArgs {
     #[arg(positional, help = "Model directory")]
     model: string,
-    #[arg(default = default_rank(), help = "LoRA rank")]
+    #[arg(default = 4, help = "LoRA rank")]
     rank: i32,
     #[arg(help = "Save a training checkpoint")]
     checkpoint: bool,
-}
-
-comptime fn default_rank() -> i32 {
-    1 << 2
 }

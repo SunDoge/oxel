@@ -21,24 +21,21 @@ Regenerate the fixture with `uv run --no-project --python 3.12 --with onnx==1.19
 
 ## Command-line arguments
 
-Import `command`, `positional`, `option`, `flag` and `run` from `Std::Cli`. Include the bundled `stdlib/cli/args.oxel` in your manifest's `sources`, enable `framework`, and add `"System.CommandLine" = "2.0.14"` under `[nuget]`. The [example manifest](../examples/argparse/oxel.toml) shows the complete setup.
-
-The [training CLI example](../examples/argparse/main.oxel) declares a required model directory, an integer rank with a default, and a boolean flag. Each declaration returns a typed handle for `values.GetValue(handle)` inside the action. For reference types such as strings, the CLR getter has a nullable result. The action can validate domain constraints and return its own exit code. System.CommandLine handles help, conversion errors and unknown options before calling the action.
-
-```sh
-oxel run --locked --manifest-path examples/argparse/oxel.toml -- llama --rank 8 --checkpoint
-oxel run --locked --manifest-path examples/argparse/oxel.toml -- --help
-```
+Include the bundled `stdlib/cli/args.oxel` in your manifest's `sources`, enable `framework`, and add `"System.CommandLine" = "2.0.14"` under `[nuget]`. The [training manifest](../examples/argparse_derive/oxel.toml) shows the complete setup.
 
 ### Struct-derived arguments
 
 Apply `#[derive(CliArgs)]` to a non-generic Oxel struct. The compiler generates a typed `run_cli` function in its namespace. Use `#[derive(CliArgs(run_train))]` to choose another function name when several schemas share a namespace. The runner takes the argument array, a description, and a callback receiving the populated struct. It returns the command's exit code.
 
-The [training schema](../examples/argparse_derive/schema.oxel) declares a required positional string, an integer option with a compile-time default, and a boolean flag. Write `#[arg(positional)]` on a string, `#[arg(default = expression)]` on an `i32`, and optionally `#[arg(help = expression)]` on any field. Underscores in field names become hyphens in long options. Help text and defaults are constant initializers and can call Oxel `comptime fn`. The compiler expands the runner before type checking. At runtime the same Std.Cli library parses argv and dispatches to the [application](../examples/argparse_derive/main.oxel).
+The [training schema](../examples/argparse_derive/schema.oxel) declares a required positional string, an integer option with a default of 4, and a boolean flag. Write `#[arg(positional)]` on a string, `#[arg(default = expression)]` on an `i32`, and optionally `#[arg(help = expression)]` on any field. Underscores in field names become hyphens in long options. Help text and defaults are constant initializers and can call Oxel `comptime fn`. The compiler expands the runner before type checking. At runtime the same Std.Cli library parses argv and dispatches to the [application](../examples/argparse_derive/main.oxel).
 
 ```sh
 oxel run --locked --manifest-path examples/argparse_derive/oxel.toml -- llama --rank 8 --checkpoint
 ```
+
+### Building a command in code
+
+Use the `Std::Cli` functions `command`, `positional`, `option`, `flag` and `run` when assembling a command dynamically. Each declaration returns a typed handle for `values.GetValue(handle)` inside the action. Use `GetRequiredValue` for a required argument. System.CommandLine handles help, conversion errors and unknown options before invoking the action. [Equivalent builder example](../examples/argparse/main.oxel)
 
 ## HTTP client
 
