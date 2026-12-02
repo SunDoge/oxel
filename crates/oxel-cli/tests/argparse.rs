@@ -51,3 +51,21 @@ fn check_example(name: &str) {
         assert!(message.contains(expected), "{args:?}: {message}");
     }
 }
+
+#[test]
+fn rejects_invalid_derive_schema_before_clr_resolution() {
+    for schema in [
+        "#[arg(positional, positional)] x: string",
+        "#[arg(default = 4)] help: i32",
+        "missing_default: i32",
+        "#[arg(positional)] misplaced: bool",
+    ] {
+        let source = format!("#[derive(CliArgs)] struct Args {{ {schema} }} fn main() {{}}");
+        assert!(
+            oxel::check(&source)
+                .unwrap_err()
+                .iter()
+                .any(|e| e.code == "E0346")
+        );
+    }
+}

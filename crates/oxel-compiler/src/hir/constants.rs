@@ -319,7 +319,10 @@ pub(super) fn evaluate<'src>(
     let dependencies = dependencies::Dependencies::new(module, &names, first_function);
     let mut edges = Vec::new();
     for declaration in declarations {
-        edges.push(dependencies.initializer(&declaration.value)?);
+        edges.push(dependencies.initializer(
+            &declaration.value,
+            declaration.name == syntax::INLINE_CONSTANT,
+        )?);
     }
     for index in first_function..module.functions.len() {
         edges.push(dependencies.function(index)?);
@@ -465,7 +468,11 @@ fn initializer<'src>(
             .as_deref()
             .expect("cached constant tracks lookups");
         let signature = fingerprints.initializer(cache, declaration, dependencies, lookups);
-        cache.evaluation.value(declaration.name, signature, run)?
+        cache.evaluation.value(
+            &syntax::constant_key(declaration.name, declaration.name_span.start),
+            signature,
+            run,
+        )?
     } else {
         run()?
     };
@@ -476,9 +483,11 @@ fn initializer<'src>(
         definition: declaration.name_span,
         fingerprint: OnceLock::new(),
     };
-    checker.record_declaration(declaration.name_span, OccurrenceKind::Constant, || {
-        constant.detail(declaration.name)
-    });
+    if declaration.name != syntax::INLINE_CONSTANT {
+        checker.record_declaration(declaration.name_span, OccurrenceKind::Constant, || {
+            constant.detail(declaration.name)
+        });
+    }
     Ok(constant)
 }
 

@@ -39,7 +39,7 @@ struct TypeVersion {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Lookup<'name> {
     Function(&'name str),
-    Constant(&'name str),
+    Constant(&'name str, usize),
     Type(&'name str),
 }
 
@@ -354,12 +354,16 @@ impl BodyCache {
                         .map_or_else(|| Arc::from(name), |(key, _)| Arc::clone(key)),
                     self.signature(name),
                 )),
-                Lookup::Constant(name) => Some(Dependency::Constant(
-                    self.constants
-                        .get_key_value(name)
-                        .map_or_else(|| Arc::from(name), |(key, _)| Arc::clone(key)),
-                    self.constant_value(name),
-                )),
+                Lookup::Constant(name, start) => {
+                    let key = crate::syntax::constant_key(name, start);
+                    let name = key.as_ref();
+                    Some(Dependency::Constant(
+                        self.constants
+                            .get_key_value(name)
+                            .map_or_else(|| Arc::from(name), |(key, _)| Arc::clone(key)),
+                        self.constant_value(name),
+                    ))
+                }
                 Lookup::Type(name) => {
                     types.push(name);
                     None

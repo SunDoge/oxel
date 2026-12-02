@@ -1032,3 +1032,35 @@ fn cached_nullable_matches_follow_changes_to_the_standard_option() {
             .is_empty()
     );
 }
+
+#[test]
+fn inline_comptime_tracks_calls_across_files_and_rejects_runtime_inputs() {
+    use std::sync::Arc;
+    let references = References::default();
+    let mut analyzer = oxel::ProjectAnalyzer::default();
+    let runtime = "fn main() { let a = comptime { let x = compute(); x + 1 }; let b = comptime { 2 }; System.Console.WriteLine(a + b); }";
+    let mut sources = [
+        Arc::from(runtime),
+        Arc::from("comptime fn compute() -> i32 { 39 }"),
+    ];
+    for value in ["39", "40", "1 / 0"] {
+        let function = format!("comptime fn compute() -> i32 {{ {value} }}");
+        sources[1] = Arc::from(function.as_str());
+        let docs = analyzer.inspect(&sources, &references);
+        assert_eq!(docs, inspect_project(&[runtime, &function], &references));
+        if value == "1 / 0" {
+            assert_eq!(docs[1].diagnostics[0].code, "E0503");
+        } else {
+            assert!(docs.iter().all(|doc| doc.diagnostics.is_empty()));
+            assert_eq!(analyzer.inspect(&sources, &references), docs);
+            assert_eq!(analyzer.evaluated_constants(), 0);
+        }
+    }
+    for source in [
+        "fn main() { let x = 42; let y = comptime { x }; }",
+        "fn runtime() -> i32 { 42 } fn main() { let y = comptime { runtime() }; }",
+        "const C = comptime { C }; fn main() {}",
+    ] {
+        assert!(oxel::check(source).is_err(), "{source}");
+    }
+}

@@ -30,19 +30,15 @@ oxel run --locked --manifest-path examples/argparse/oxel.toml -- llama --rank 8 
 oxel run --locked --manifest-path examples/argparse/oxel.toml -- --help
 ```
 
-### Experimental struct-derived arguments
+### Struct-derived arguments
 
-The [training schema](../examples/argparse_derive/schema.oxel.in) declares a positional string, an integer option with a default, and a boolean flag. The [application](../examples/argparse_derive/main.oxel) receives a populated `TrainArgs` and reads its fields directly. Underscores in option field names become hyphens on the command line. Help, argument conversion and exit codes use the same System.CommandLine implementation as the manual example.
+Apply `#[derive(CliArgs)]` to a non-generic Oxel struct. The compiler generates a typed `run_cli` function in its namespace. Use `#[derive(CliArgs(run_train))]` to choose another function name when several schemas share a namespace. The runner takes the argument array, a description, and a callback receiving the populated struct. It returns the command's exit code.
 
-The experiment accepts one annotated struct in a separate schema file. A standalone Rust generator reads this subset with `syn` and emits the struct and its typed binding as ordinary Oxel source. The checked-in expansion can be run directly. After editing the schema, regenerate it from the repository root:
+The [training schema](../examples/argparse_derive/schema.oxel) declares a required positional string, an integer option with a compile-time default, and a boolean flag. Write `#[arg(positional)]` on a string, `#[arg(default = expression)]` on an `i32`, and optionally `#[arg(help = expression)]` on any field. Underscores in field names become hyphens in long options. Help text and defaults are constant initializers and can call Oxel `comptime fn`. The compiler expands the runner before type checking. At runtime the same Std.Cli library parses argv and dispatches to the [application](../examples/argparse_derive/main.oxel).
 
 ```sh
-dir=examples/argparse_derive
-cargo run --quiet --locked -p oxel-cli --example cli_derive -- "$dir/schema.oxel.in" > "$dir/args.tmp" && mv "$dir/args.tmp" "$dir/args.generated.oxel"
-oxel run --locked --manifest-path "$dir/oxel.toml" -- llama --rank 8 --checkpoint
+oxel run --locked --manifest-path examples/argparse_derive/oxel.toml -- llama --rank 8 --checkpoint
 ```
-
-Native derive expansion in ordinary `.oxel` files and other argument types remain open design work.
 
 ## HTTP client
 

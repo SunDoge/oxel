@@ -236,6 +236,9 @@ fn outline(file: &syntax::Module<'_, '_>) -> Vec<Symbol> {
         });
     }
     for definition in &file.constants {
+        if definition.name == syntax::INLINE_CONSTANT {
+            continue;
+        }
         symbols.push(Symbol {
             name: definition.name.into(),
             kind: SymbolKind::Constant,

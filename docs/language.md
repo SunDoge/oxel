@@ -354,6 +354,8 @@ comptime fn factorial(n: i32) -> i32 {
 }
 ```
 
+An inline `comptime { ... }` expression evaluates a closed block during compilation and embeds its result at the use site. It can declare local variables, call `comptime fn`, and read module constants. Its dependencies, supported result types, diagnostics and execution limits follow constant evaluation. Surrounding runtime locals and parameters are outside its scope. For example, `let limit = comptime { let n = factorial(3); n + 1 };` embeds the integer 7.
+
 The Rust compiler type checks and interprets `comptime fn` bodies. They are available in constant initializers and other comptime functions. Signatures can use primitives and Oxel structs and enums whose fields also use supported value types. Generic comptime functions accept inferred or explicit type arguments. For example, `comptime fn identity<T>(value: T) -> T { value }` works with both `identity(42)` and `identity::<string>("oxel")`. Parameters, returns and locals must use supported value types after substitution. Comptime functions can read module constants, use local variables, branch, loop, and return early. Comptime methods exist only during compilation.
 
 Module-level `const` can hold primitives, structs and enums returned from a comptime function. Code can access its fields, match it, or copy it into a local. The assembly constructs the value from its precomputed fields at the use site. Shared parts of a nested constant are constructed once per use.

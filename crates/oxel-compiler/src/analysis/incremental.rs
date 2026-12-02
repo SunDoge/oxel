@@ -21,7 +21,7 @@ struct Parsed<'src> {
     types: Vec<TypeInput<'src>>,
     functions: Vec<FunctionInput<'src>>,
     implementation_bodies: Vec<(usize, blake3::Hash)>,
-    constant_sources: Vec<(&'src str, blake3::Hash)>,
+    constant_sources: Vec<(std::borrow::Cow<'src, str>, blake3::Hash)>,
     interface: blake3::Hash,
 }
 
@@ -68,7 +68,10 @@ impl<'src> Parsed<'src> {
             .iter()
             .map(|constant| {
                 let span = constant.declaration_span;
-                (constant.name, blake3::hash(text(span.start, span.end)))
+                (
+                    syntax::constant_key(constant.name, constant.name_span.start),
+                    blake3::hash(text(span.start, span.end)),
+                )
             })
             .collect();
         let mut interface = blake3::Hasher::new();
@@ -278,9 +281,12 @@ impl ProjectAnalyzer {
                 .clone()
                 .flat_map(|source| source.functions.iter().copied());
             let types = parsed.clone().flat_map(|source| &source.types);
-            let constant_sources = parsed
-                .clone()
-                .flat_map(|source| source.constant_sources.iter().copied());
+            let constant_sources = parsed.clone().flat_map(|source| {
+                source
+                    .constant_sources
+                    .iter()
+                    .map(|(name, hash)| (name.as_ref(), *hash))
+            });
             self.bodies
                 .prepare(environment.finalize(), functions, types, constant_sources);
         }

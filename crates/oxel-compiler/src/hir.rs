@@ -3523,7 +3523,14 @@ impl<'a, 'src> Checker<'a, 'src> {
         // Record misses as well: a new constant can resolve an unknown name or
         // take precedence over a qualified CLR or enum path.
         if let Some(lookups) = &mut self.lookups {
-            lookups.push(Lookup::Constant(name));
+            lookups.push(Lookup::Constant(
+                name,
+                if name == syntax::INLINE_CONSTANT {
+                    span.start
+                } else {
+                    0
+                },
+            ));
         }
         self.types.scopes.lookup(self.constants, name, span)
     }
@@ -3547,12 +3554,14 @@ impl<'a, 'src> Checker<'a, 'src> {
         let Some(constant) = self.types.scopes.lookup(self.constants, path, span) else {
             return Ok(None);
         };
-        self.record(
-            span,
-            Some(constant.definition),
-            OccurrenceKind::Constant,
-            || constant.detail(name),
-        );
+        if name != syntax::INLINE_CONSTANT {
+            self.record(
+                span,
+                Some(constant.definition),
+                OccurrenceKind::Constant,
+                || constant.detail(name),
+            );
+        }
         constant.expression(self, span).map(Some)
     }
 

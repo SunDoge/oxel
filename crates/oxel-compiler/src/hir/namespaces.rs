@@ -59,6 +59,9 @@ impl<'src> Scopes<'src> {
     }
 
     pub(super) fn declaration<'name>(&self, name: &'name str, span: Span) -> Cow<'name, str> {
+        if name == crate::syntax::INLINE_CONSTANT {
+            return crate::syntax::constant_key(name, span.start);
+        }
         if let Some(namespace) = self.namespace(span) {
             Cow::Owned(format!("{namespace}.{name}"))
         } else {
@@ -87,6 +90,9 @@ impl<'src> Scopes<'src> {
     where
         K: std::borrow::Borrow<str> + std::hash::Hash + Eq,
     {
+        if name == crate::syntax::INLINE_CONSTANT {
+            return names.get(crate::syntax::constant_key(name, span.start).as_ref());
+        }
         if !name.contains('.')
             && let Some(namespace) = self.namespace(span)
             && let Some(item) = names.get(format!("{namespace}.{name}").as_str())

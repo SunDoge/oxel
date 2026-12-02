@@ -1,3 +1,4 @@
+mod cli_derive;
 mod format;
 
 pub use format::format_source;
@@ -640,6 +641,18 @@ impl<'ast, 'src> Module<'ast, 'src> {
 type TypedName<'src> = (&'src str, Span, Path<'src>);
 type Initializer<'src> = (&'src str, Span, Expr<'src>);
 
+// Inline constants have no user-visible name. Their source position distinguishes
+// independent initializers, including identical expressions in different scopes.
+pub(crate) const INLINE_CONSTANT: &str = "$comptime";
+
+pub(crate) fn constant_key(name: &str, start: usize) -> std::borrow::Cow<'_, str> {
+    if name == INLINE_CONSTANT {
+        format!("{name}@{start}").into()
+    } else {
+        name.into()
+    }
+}
+
 pub(crate) struct ConstDefinition<'src> {
     pub name: &'src str,
     pub name_span: Span,
@@ -1183,6 +1196,7 @@ pub fn declared_function_signature(
         source,
         base,
         tokens: lex(source, base).0,
+        inline_constants: Vec::new(),
         pos: 0,
         cursor: None,
         call_site: None,
@@ -1257,6 +1271,7 @@ fn parse_with_cursor<'src>(
         source,
         base,
         tokens,
+        inline_constants: Vec::new(),
         pos: 0,
         cursor,
         call_site: None,
@@ -1319,6 +1334,13 @@ fn parse_with_cursor<'src>(
                 file.scope.imports.extend(parser.imports()?);
                 Ok(())
             })(),
+            Hash if parser
+                .tokens
+                .get(parser.pos + 2)
+                .is_some_and(|t| parser.text(*t) == "derive") =>
+            {
+                parser.cli_derive(&mut file)
+            }
             Hash => parser
                 .test_function()
                 .map(|function| file.functions.push(function)),
@@ -1339,6 +1361,7 @@ fn parse_with_cursor<'src>(
             }
         }
     }
+    file.constants.extend(parser.inline_constants);
     errors.sort_by_key(|error| error.span.start);
     ((file, errors), parser.call_site)
 }
@@ -1351,6 +1374,7 @@ struct Parser<'src, 'layout> {
     cursor: Option<usize>,
     call_site: Option<CallSite>,
     layout: Option<&'layout mut Layout>,
+    inline_constants: Vec<ConstDefinition<'src>>,
 }
 
 impl<'src> Parser<'src, '_> {
@@ -2967,6 +2991,21 @@ impl<'src> Parser<'src, '_> {
         })))
     }
 
+    fn inline_constant(&mut self, value: Expr<'src>, span: Span) -> Expr<'src> {
+        self.inline_constants.push(ConstDefinition {
+            name: INLINE_CONSTANT,
+            name_span: span,
+            declaration_span: span,
+            annotation: None,
+            value,
+        });
+        Expr {
+            kind: Expression::Name(Path::single(INLINE_CONSTANT, span)),
+            span,
+            depth: 1,
+        }
+    }
+
     fn atom(&mut self, depth: usize, allow_literal: bool) -> Parsed<Expr<'src>> {
         let token = self.current();
         if matches!(token.kind, Pipe | OrOr | Async) {
@@ -2998,6 +3037,22 @@ impl<'src> Parser<'src, '_> {
                 return Ok(expression);
             }
             LeftBracket => self.array_literal(depth + 2)?,
+            Comptime => {
+                self.bump();
+                let block = self.block(depth + 1)?;
+                let span = Span {
+                    start: token.span.start,
+                    end: block.span.end,
+                };
+                return Ok(self.inline_constant(
+                    Expr {
+                        kind: Expression::Block(block),
+                        span,
+                        depth: 1,
+                    },
+                    span,
+                ));
+            }
             LeftBrace | Try => self.block_atom(token.kind, depth + 1)?,
             Using => self.using_expression(depth + 1)?,
             If => self.if_expression(depth, allow_literal)?,

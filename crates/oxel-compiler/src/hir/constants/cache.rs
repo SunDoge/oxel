@@ -105,7 +105,12 @@ impl Fingerprints {
         lookups: &[Lookup<'_>],
     ) -> blake3::Hash {
         let mut hash = blake3::Hasher::new();
-        hash.update(cache.evaluation.entries[declaration.name].source.as_bytes());
+        hash.update(
+            cache.evaluation.entries
+                [syntax::constant_key(declaration.name, declaration.name_span.start).as_ref()]
+            .source
+            .as_bytes(),
+        );
         self.dependencies(&mut hash, dependencies);
         cache.hash_type_dependencies(&mut hash, lookups);
         hash.finalize()

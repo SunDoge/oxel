@@ -29,12 +29,12 @@ impl<'a, 'src> Dependencies<'a, 'src> {
         }
     }
 
-    pub(super) fn initializer(&self, expr: &Expr<'src>) -> Checked<Vec<usize>> {
+    pub(super) fn initializer(&self, expr: &Expr<'src>, inline: bool) -> Checked<Vec<usize>> {
         let mut walk = Walk {
             context: self,
             scopes: Vec::new(),
             edges: Vec::new(),
-            in_function: false,
+            in_function: inline,
         };
         walk.expression(expr)?;
         Ok(walk.edges)

@@ -63,6 +63,7 @@ module.exports = grammar({
     ),
     struct_body: $ => seq("{", commaList($.field_declaration), "}"),
     field_declaration: $ => seq(
+      repeat($.attribute),
       field("name", $.identifier), ":", field("type", $.type),
     ),
 
