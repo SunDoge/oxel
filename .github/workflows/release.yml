@@ -23,13 +23,13 @@ jobs:
       contents: write
       pull-requests: write
     env:
-      RUSTUP_TOOLCHAIN: 1.91.0
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Install the minimum Rust toolchain
+      - name: Install Rust for release-plz and its semver checks
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Create or update the release PR
         uses: release-plz/action@v0.5
