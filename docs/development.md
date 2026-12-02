@@ -86,3 +86,34 @@ The opt-in framework benchmark times `check --framework` on the file line-counti
 Use `OXEL_BENCH_INTERPOLATION=1 cargo bench --bench compiler --locked` to compare short string interpolation in Oxel and C# under the same CoreCLR. Set `OXEL_BENCH_PREVIOUS_CLI=/path/to/old/oxel` to include a previous Oxel compiler. The benchmark checks the result and reports median time and managed bytes allocated per interpolation over seven warmed-up processes per compiler. Oxel uses fixed-arity CLR `String.Concat` overloads for up to four parts, removing the temporary string array.
 
 The C# comparison uses the same 1,024-function workload and launches the installed SDK's Roslyn compiler directly with optimizations and deterministic emission enabled. Both compilations use one worker and include compiler process startup and writing the assembly, with warm filesystem caches. The Roslyn measurement includes its managed host startup. SDK reference resolution happens during setup. The execution comparison uses a shared runtime configuration with tiered compilation disabled for both languages. It times launching equivalent console programs, including their initial JIT and output. For steady-state execution, the [Oxel kernel](../crates/oxel-cli/benches/managed/kernel.oxel) and [C# kernel](../crates/oxel-cli/benches/managed/kernel.cs) each warm up eight times, then use `Stopwatch` to measure 32 million integer loop iterations inside the process. The benchmark checks that both kernels produce the same checksum and reports the median of five fresh processes per language. [Roslyn compiler options](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-options/code-generation) · [CoreCLR tiered compilation](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/compilation)
+
+### Oxel and CPython
+
+Build with `cargo build --release --locked -p oxel-cli`, then run
+`python3 scripts/benchmark-python.py`. The driver requires the .NET SDK on
+PATH. It validates matching checksums, discards one setup sample, rotates
+launch order and reports the median and range of seven fresh processes.
+
+On Linux x86-64, Core Ultra 9 285K, CPU 2, CPython 3.13.5 and CoreCLR
+10.0.14, with the actual dotnet executable first on PATH and compiler revision
+`0b45381`, the measurements in milliseconds were:
+
+| Workload | CPython median [min, max] | Oxel assembly via dotnet | Cached oxel run |
+|---|---:|---:|---:|
+| Launch, add two integers, print 30 and exit | 6.522 [6.160, 7.085] | 16.246 [14.795, 16.922] | 17.440 [15.774, 17.811] |
+| Token-budget batch scheduling | 126.418 [125.513, 127.147] | 1.600 [1.580, 1.750] | |
+| Integer recurrence | 707.983 [702.882, 726.506] | 84.671 [84.396, 85.260] | |
+
+The launch row measures external wall time with warm filesystem caches and
+unchanged sources. The other rows time work inside each process after warmup.
+The scheduler scans 16 fixed request lengths 200,000 times, greedily packs
+each group under a 512-padded-token budget and sums padded token counts.
+This isolates branch and integer costs with predictable inputs. The recurrence
+uses the existing Oxel/C# kernel, with eight warmup passes and 32 timed passes
+of one million dependent modular updates each. CPython uses ordinary Python
+integer loops. These measurements cover host code only. Model kernels,
+tensor transfers, inference throughput and first-time compilation require
+separate measurements.
+
+On Linux with mise, reproduce the CPU affinity and bypass the dotnet shim with
+`PATH="$(dirname "$(mise which dotnet)"):$PATH" taskset -c 2 python3 scripts/benchmark-python.py`.

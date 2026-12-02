@@ -1,0 +1,33 @@
+fn schedule(lengths: i32[], passes: i32) -> i32 {
+    let mut checksum = 0;
+    let mut pass = 0;
+    while pass < passes {
+        let mut count = 0;
+        let mut longest = 0;
+        for length in lengths {
+            let next = if length > longest { length } else { longest };
+            if next * (count + 1) > 512 {
+                checksum += longest * count;
+                count = 1;
+                longest = length;
+            } else {
+                count += 1;
+                longest = next;
+            }
+        }
+        checksum += longest * count;
+        pass += 1;
+    }
+    checksum
+}
+
+fn main() {
+    let lengths = [8, 63, 19, 96, 48, 128, 7, 20, 35, 17, 104, 55, 64, 15, 72, 31];
+    schedule(lengths, 20000);
+    let start = System.Diagnostics.Stopwatch.GetTimestamp();
+    let checksum = schedule(lengths, 200000);
+    let elapsed = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+    System.Console.WriteLine(checksum);
+    System.Console.WriteLine(elapsed);
+    System.Console.WriteLine(System.Diagnostics.Stopwatch.Frequency);
+}
