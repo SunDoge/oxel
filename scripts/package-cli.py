@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -34,7 +35,7 @@ CROSS_BINARY_FORMATS = {
     "x86_64-apple-darwin": ("Mach-O 64-bit", "x86_64"),
     "aarch64-apple-darwin": ("Mach-O 64-bit", "arm64"),
     "x86_64-pc-windows-gnullvm": ("PE32+", "x86-64"),
-    "aarch64-pc-windows-gnullvm": ("PE32+", "ARM64"),
+    "aarch64-pc-windows-gnullvm": ("PE32+", "Aarch64"),
 }
 
 
@@ -94,7 +95,9 @@ def archive_cli(output_dir, target_dir, target, version, host, cross):
         cli = extracted / name / executable
         if cross:
             description = output("file", "-b", cli)
-            if not all(part in description for part in CROSS_BINARY_FORMATS[target]):
+            # Different versions of file(1) use ARM64 or Aarch64 for PE binaries.
+            normalized = re.sub(r"\bARM64\b", "Aarch64", description)
+            if not all(part.casefold() in normalized.casefold() for part in CROSS_BINARY_FORMATS[target]):
                 raise SystemExit(f"Unexpected binary format for {target}: {description}")
         if target == host:
             smoke_test(cli, work, version)
