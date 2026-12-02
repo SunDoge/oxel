@@ -42,6 +42,7 @@ jobs:
   source:
     name: Select release source
     if: >-
+      (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch) ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' &&
       github.event.pull_request.merged &&
@@ -62,7 +63,13 @@ jobs:
         id: source
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]] &&
+            git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null &&
+            git diff --quiet "$PUSH_BEFORE" HEAD -- .github/workflows/release.yml scripts/package-cli.sh scripts/package-cli.py; then
+            exit 0
+          fi
           if [[ -n "$PR_HEAD" ]] && git merge-base --is-ancestor "$PR_HEAD" HEAD; then
             git switch --detach "$PR_HEAD"
           fi
@@ -73,6 +80,7 @@ jobs:
   package:
     name: Package ${{ matrix.target }}
     needs: source
+    if: needs.source.outputs.sha != ''
     strategy:
       fail-fast: false
       matrix: &platforms
