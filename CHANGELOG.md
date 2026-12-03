@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/SunDoge/oxel/compare/v0.1.1...v0.1.2) - 2026-12-03
+
+### Added
+
+- *(interop)* resolve C# project references through MSBuild
+- *(interop)* export MSBuild imports for Oxel libraries
+- *(interop)* build Rust native dependencies through Cargo
+
 ## [0.1.1](https://github.com/SunDoge/oxel/compare/v0.1.0...v0.1.1) - 2026-12-02
 
 ### Added
