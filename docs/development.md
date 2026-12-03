@@ -97,6 +97,27 @@ Use `OXEL_BENCH_INTERPOLATION=1 cargo bench --bench compiler --locked` to compar
 
 The C# comparison uses the same 1,024-function workload and launches the installed SDK's Roslyn compiler directly with optimizations and deterministic emission enabled. Both compilations use one worker and include compiler process startup and writing the assembly, with warm filesystem caches. The Roslyn measurement includes its managed host startup. SDK reference resolution happens during setup. The execution comparison uses a shared runtime configuration with tiered compilation disabled for both languages. It times launching equivalent console programs, including their initial JIT and output. For steady-state execution, the [Oxel kernel](../crates/oxel-cli/benches/managed/kernel.oxel) and [C# kernel](../crates/oxel-cli/benches/managed/kernel.cs) each warm up eight times, then use `Stopwatch` to measure 32 million integer loop iterations inside the process. The benchmark checks that both kernels produce the same checksum and reports the median of five fresh processes per language. [Roslyn compiler options](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-options/code-generation) · [CoreCLR tiered compilation](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/compilation)
 
+### Generated C# schema dependencies
+
+The [schema example](../examples/schema_interop) generates C# bindings from
+one Protobuf schema and one FlatBuffers schema in the referenced MSBuild
+project. Each generator has separate inputs and outputs. MSBuild tracks the
+schema, the executable, and the configured tool path. Both generated types
+are used directly by Oxel. A second C# project supplies the input value.
+
+Build the CLI and run the benchmark with the pinned generators:
+
+```sh
+cargo build --release --locked -p oxel-cli
+mise exec protoc@36.2 flatc@25.2.10 -- python3 scripts/benchmark-schema.py --samples 5
+```
+
+Each sample starts in a new project directory and may reuse the machine's
+NuGet package cache. The driver verifies serialization round trips and
+checks that an Oxel-only edit leaves both generated files intact. It also
+edits both schemas and the transitive C# project, then verifies the changed
+outputs. Use `--oxel /path/to/oxel` to compare compiler builds.
+
 ### Oxel and CPython
 
 Build with `cargo build --release --locked -p oxel-cli`, then run

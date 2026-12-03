@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <SchemaOutput>$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/schemas/</SchemaOutput>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="3.34.1" />
+    <PackageReference Include="Google.FlatBuffers" Version="25.2.10" />
+    <ProjectReference Include="../defaults/Defaults.csproj" />
+    <Compile Include="$(SchemaOutput)Reading.cs;$(SchemaOutput)Wire/Flat/Reading.cs" />
+  </ItemGroup>
+  <Target Name="TrackSchemaTools">
+    <Error Condition="!Exists('$(ProtocExe)') Or !Exists('$(FlatcExe)')" Text="Set ProtocExe and FlatcExe to the pinned schema compiler paths." />
+    <MakeDir Directories="$(SchemaOutput)" />
+    <WriteLinesToFile File="$(SchemaOutput)protoc.path" Lines="$(ProtocExe)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile File="$(SchemaOutput)flatc.path" Lines="$(FlatcExe)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+  <Target Name="GenerateProtobuf" BeforeTargets="CoreCompile" DependsOnTargets="TrackSchemaTools"
+          Inputs="reading.proto;$(ProtocExe);$(SchemaOutput)protoc.path;$(MSBuildProjectFullPath)" Outputs="$(SchemaOutput)Reading.cs">
+    <Exec Command="&quot;$(ProtocExe)&quot; -I . --csharp_out=&quot;$(SchemaOutput).&quot; reading.proto" />
+  </Target>
+  <Target Name="GenerateFlatBuffers" BeforeTargets="CoreCompile" DependsOnTargets="TrackSchemaTools"
+          Inputs="reading.fbs;$(FlatcExe);$(SchemaOutput)flatc.path;$(MSBuildProjectFullPath)" Outputs="$(SchemaOutput)Wire/Flat/Reading.cs">
+    <Exec Command="&quot;$(FlatcExe)&quot; --csharp -o &quot;$(SchemaOutput).&quot; reading.fbs" />
+  </Target>
+</Project>

@@ -651,7 +651,14 @@ fn managed_project_references_build_and_follow_the_msbuild_graph() {
     let framework = "<PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>";
     fs::write(
         root.join("leaf/Leaf.csproj"),
-        format!(r#"<Project Sdk="Microsoft.NET.Sdk">{framework}</Project>"#),
+        format!(
+            r#"<Project Sdk="Microsoft.NET.Sdk">{framework}
+              <Target Name="ExpectLocalOutput" BeforeTargets="PrepareForBuild">
+                <Error Condition="$([System.IO.Path]::IsPathRooted('$(OutputPath)'))"
+                       Text="Oxel packaging changed the referenced project's output directory" />
+              </Target>
+            </Project>"#
+        ),
     )
     .unwrap();
     let leaf = root.join("leaf/Leaf.cs");

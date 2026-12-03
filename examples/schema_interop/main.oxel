@@ -1,0 +1,20 @@
+use Wire::Defaults;
+use Wire::Proto::Reading as ProtoReading;
+use Wire::Flat::Reading as FlatReading;
+use Google::Protobuf::MessageExtensions;
+use Google::FlatBuffers::{FlatBufferBuilder, ByteBuffer};
+
+fn main() {
+    let reading = new ProtoReading();
+    reading.Value = Defaults.Reading() + 0;
+    let decoded = ProtoReading.Parser.ParseFrom(MessageExtensions.ToByteArray(reading));
+    println(decoded.Value);
+    println(ProtoReading.ValueFieldNumber);
+
+    let builder = new FlatBufferBuilder(64);
+    let offset = FlatReading.CreateReading(builder, decoded.Value);
+    FlatReading.FinishReadingBuffer(builder, offset);
+    let flat = FlatReading.GetRootAsReading(new ByteBuffer(builder.SizedByteArray()));
+    println(flat.Value);
+    println(flat.Revision);
+}

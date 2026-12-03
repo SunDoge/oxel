@@ -1,0 +1,6 @@
+namespace Wire.Flat;
+table Reading {
+  value:int;
+  revision:int = 100;
+}
+root_type Reading;

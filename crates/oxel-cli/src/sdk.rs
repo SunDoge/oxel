@@ -71,6 +71,7 @@ pub(super) struct SdkProject {
     pub lock: Option<PathBuf>,
     rid: Option<String>,
     reuse_native_output: bool,
+    local_output_path: bool,
 }
 
 enum Stage {
@@ -325,7 +326,8 @@ impl SdkProject {
             kind,
             references_framework,
         );
-        add_project_references(&mut xml, projects)?;
+        let local_output_path = !native && !projects.is_empty();
+        add_project_references(&mut xml, projects, local_output_path)?;
         if let Some(libraries) = static_libraries.filter(|_| mode != LockMode::Refresh) {
             add_native_archives(&mut xml, libraries)?;
         }
@@ -459,6 +461,7 @@ impl SdkProject {
             // NuGet build targets can add publish inputs outside the managed
             // assembly and restore graph. Let MSBuild run these targets.
             reuse_native_output: packages.is_empty() && projects.is_empty(),
+            local_output_path,
             lock,
             rid,
         })
@@ -476,14 +479,15 @@ impl SdkProject {
             "--no-restore",
             "-c",
             "Release",
-            "-o",
-            "output",
             "--nologo",
             "-v",
             "minimal",
         ]
         .map(str::to_owned)
         .to_vec();
+        if !self.local_output_path {
+            args.extend(["-o".to_owned(), "output".to_owned()]);
+        }
         let command = if let Some(rid) = &self.rid {
             args.extend(["-r".to_owned(), rid.clone()]);
             "publish"
@@ -756,13 +760,26 @@ pub(super) fn project_xml(
     )
 }
 
-fn add_project_references(xml: &mut String, projects: &[PathBuf]) -> io::Result<()> {
+fn add_project_references(
+    xml: &mut String,
+    projects: &[PathBuf],
+    local_output_path: bool,
+) -> io::Result<()> {
     if projects.is_empty() {
         return Ok(());
     }
     let mut items = String::from(
-        "  <PropertyGroup><OxelResolveProjects>ResolveReferences</OxelResolveProjects></PropertyGroup>\n  <ItemGroup>\n",
+        "  <PropertyGroup><OxelResolveProjects>ResolveReferences</OxelResolveProjects></PropertyGroup>\n",
     );
+    if local_output_path {
+        // `dotnet build -o` forces a second output directory on each child.
+        // Set this on the staging project alone so children can reuse their
+        // outputs from ResolveReferences when the application is packaged.
+        items.push_str(
+            "  <PropertyGroup>\n    <OutputPath>output</OutputPath>\n    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>\n  </PropertyGroup>\n",
+        );
+    }
+    items.push_str("  <ItemGroup>\n");
     for project in projects {
         crate::msbuild::project_reference(&mut items, project)?;
     }
