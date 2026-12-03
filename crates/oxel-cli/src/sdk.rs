@@ -304,7 +304,7 @@ impl SdkProject {
     pub(super) fn restore(
         (manifest, selected): (&Path, Option<&(String, String)>),
         name: &str,
-        packages: &BTreeMap<String, String>,
+        (packages, projects): (&BTreeMap<String, String>, &[PathBuf]),
         static_libraries: Option<&[crate::StaticLibrary]>,
         mode: LockMode,
         references_framework: Framework,
@@ -325,6 +325,7 @@ impl SdkProject {
             kind,
             references_framework,
         );
+        add_project_references(&mut xml, projects)?;
         if let Some(libraries) = static_libraries.filter(|_| mode != LockMode::Refresh) {
             add_native_archives(&mut xml, libraries)?;
         }
@@ -457,7 +458,7 @@ impl SdkProject {
             framework_references,
             // NuGet build targets can add publish inputs outside the managed
             // assembly and restore graph. Let MSBuild run these targets.
-            reuse_native_output: packages.is_empty(),
+            reuse_native_output: packages.is_empty() && projects.is_empty(),
             lock,
             rid,
         })
@@ -737,8 +738,11 @@ pub(super) fn project_xml(
   <ItemGroup>
     <Reference Include="references/*.dll" />
 {package_items}  </ItemGroup>
-  <Target Name="OxelReferences" DependsOnTargets="ResolvePackageAssets;$(OxelResolveFramework)">
-    <WriteLinesToFile File="oxel.references" Lines="@(ResolvedCompileFileDefinitions)" Overwrite="true" Encoding="UTF-8" />
+  <Target Name="OxelReferences" DependsOnTargets="ResolvePackageAssets;$(OxelResolveFramework);$(OxelResolveProjects)">
+    <ItemGroup Condition="'$(OxelResolveProjects)' != ''">
+      <OxelProjectOutput Include="@(ReferencePath)" Condition="'%(ReferencePath.ReferenceSourceTarget)' == 'ProjectReference'" />
+    </ItemGroup>
+    <WriteLinesToFile File="oxel.references" Lines="@(ResolvedCompileFileDefinitions);@(OxelProjectOutput)" Overwrite="true" Encoding="UTF-8" />
     <ItemGroup Condition="'$(OxelResolveFramework)' != ''">
       <OxelFrameworkReference Include="@(Reference)" Condition="'%(Reference.FrameworkReferenceName)' == '{CORE_NAME}' Or '%(Reference.FrameworkReferenceName)' == '{ASP_NET_CORE_NAME}'" />
     </ItemGroup>
@@ -750,6 +754,22 @@ pub(super) fn project_xml(
 </Project>
 "#
     )
+}
+
+fn add_project_references(xml: &mut String, projects: &[PathBuf]) -> io::Result<()> {
+    if projects.is_empty() {
+        return Ok(());
+    }
+    let mut items = String::from(
+        "  <PropertyGroup><OxelResolveProjects>ResolveReferences</OxelResolveProjects></PropertyGroup>\n  <ItemGroup>\n",
+    );
+    for project in projects {
+        crate::msbuild::project_reference(&mut items, project)?;
+    }
+    items.push_str("  </ItemGroup>\n");
+    let end = xml.rfind("</Project>").expect("generated SDK project");
+    xml.insert_str(end, &items);
+    Ok(())
 }
 
 pub(super) fn add_native_archives(

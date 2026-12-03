@@ -28,6 +28,7 @@ pub(super) struct Manifest {
     pub sources: Vec<PathBuf>,
     pub test_sources: Vec<PathBuf>,
     pub references: Vec<PathBuf>,
+    pub project_references: Vec<PathBuf>,
     pub native_libraries: Vec<NativeLibrary>,
     pub aot_dynamic_libraries: Vec<NativeLibrary>,
     pub static_libraries: Vec<StaticLibrary>,
@@ -65,6 +66,8 @@ struct Package {
     test_sources: Vec<Spanned<PathBuf>>,
     #[serde(default)]
     references: Vec<Spanned<PathBuf>>,
+    #[serde(default)]
+    project_references: Vec<Spanned<PathBuf>>,
     #[serde(default)]
     native_libraries: Vec<Spanned<PathBuf>>,
     #[serde(default)]
@@ -173,7 +176,25 @@ impl Manifest {
             "test source",
             &mut source_paths,
         )?;
-        let mut framework = if package.framework {
+        for project in &package.project_references {
+            if project
+                .get_ref()
+                .extension()
+                .is_none_or(|ext| ext != "csproj")
+            {
+                return Err(invalid(
+                    project.span(),
+                    "package.project_references must list .csproj files",
+                ));
+            }
+        }
+        let project_references = resolve(
+            directory,
+            package.project_references,
+            "managed project",
+            &mut HashSet::new(),
+        )?;
+        let mut framework = if package.framework || !project_references.is_empty() {
             Framework::Core
         } else {
             Framework::None
@@ -287,6 +308,7 @@ impl Manifest {
                 "reference",
                 &mut HashSet::new(),
             )?,
+            project_references,
             native_libraries: native_libraries(directory, dynamic)?,
             aot_dynamic_libraries: native_libraries(directory, aot_dynamic)?,
             static_libraries,

@@ -640,3 +640,99 @@ fn rejects_duplicate_native_library_output_names_in_manifest() {
             .contains("duplicate native library filename")
     );
 }
+
+#[test]
+fn managed_project_references_build_and_follow_the_msbuild_graph() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    for directory in ["leaf", "facade", "app", "consumer"] {
+        fs::create_dir(root.join(directory)).unwrap();
+    }
+    let framework = "<PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>";
+    fs::write(
+        root.join("leaf/Leaf.csproj"),
+        format!(r#"<Project Sdk="Microsoft.NET.Sdk">{framework}</Project>"#),
+    )
+    .unwrap();
+    let leaf = root.join("leaf/Leaf.cs");
+    let set_leaf = |value| {
+        fs::write(
+            &leaf,
+            format!("namespace Fixture; public static class Leaf {{ public static int Value() => {value}; }}"),
+        )
+        .unwrap();
+    };
+    set_leaf(10);
+    fs::write(
+        root.join("facade/Facade.csproj"),
+        format!(
+            r#"<Project Sdk="Microsoft.NET.Sdk">{framework}
+            <ItemGroup><ProjectReference Include="../leaf/Leaf.csproj" /></ItemGroup>
+            </Project>"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("facade/Facade.cs"),
+        "namespace Fixture; public static class Facade { public static int Value() => Leaf.Value() * 2; }",
+    )
+    .unwrap();
+    let app = root.join("app");
+    let manifest = r#"
+        [package]
+        name = "Samples.ManagedGraph"
+        sources = ["main.oxel"]
+        project_references = ["../facade/Facade.csproj"]
+    "#;
+    let expression = "Fixture.Facade.Value() + Fixture.Leaf.Value()";
+    fs::write(app.join("oxel.toml"), manifest).unwrap();
+    fs::write(
+        app.join("main.oxel"),
+        format!("fn main() {{ println({expression}); }}"),
+    )
+    .unwrap();
+    successful(cli(&app, &["check"], false));
+    assert_eq!(successful(cli(&app, &["run"], false)).trim(), "30");
+    set_leaf(14);
+    assert_eq!(successful(cli(&app, &["run"], false)).trim(), "42");
+
+    fs::write(
+        app.join("oxel.toml"),
+        manifest.replace("[package]", "[package]\nkind = 'library'"),
+    )
+    .unwrap();
+    fs::write(
+        app.join("main.oxel"),
+        format!("fn Value() -> i32 {{ {expression} }}"),
+    )
+    .unwrap();
+    successful(cli(
+        &app,
+        &["compile", "--msbuild-props", "../consumer/Oxel.Graph.props"],
+        false,
+    ));
+    let consumer = root.join("consumer");
+    fs::write(
+        consumer.join("Consumer.csproj"),
+        format!(
+            r#"<Project Sdk="Microsoft.NET.Sdk">{framework}
+            <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+            <Import Project="Oxel.Graph.props" />
+            </Project>"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        consumer.join("Program.cs"),
+        "System.Console.WriteLine(Samples.ManagedGraph.Program.Value());",
+    )
+    .unwrap();
+    let output = successful(
+        Command::new("dotnet")
+            .current_dir(consumer)
+            .args(["run", "--project", "Consumer.csproj"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(output.trim(), "42");
+}

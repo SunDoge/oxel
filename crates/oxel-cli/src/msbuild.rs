@@ -17,6 +17,7 @@ pub(super) struct Export {
     pub path: PathBuf,
     pub framework: Framework,
     pub nuget: BTreeMap<String, String>,
+    pub projects: Vec<PathBuf>,
 }
 
 impl Export {
@@ -52,6 +53,9 @@ impl Export {
             )
             .unwrap();
         }
+        for project in &self.projects {
+            project_reference(&mut xml, project)?;
+        }
         for library in libraries {
             let path = escape_path(&dll.with_file_name(&library.name))?;
             let name = msbuild_text(&library.name);
@@ -64,6 +68,12 @@ impl Export {
         xml.push_str("  </ItemGroup>\n</Project>\n");
         write_file(&self.path, xml.as_bytes())
     }
+}
+
+pub(super) fn project_reference(xml: &mut String, path: &Path) -> io::Result<()> {
+    let path = escape_path(&std::path::absolute(path)?)?;
+    writeln!(xml, r#"    <ProjectReference Include="{path}" />"#).unwrap();
+    Ok(())
 }
 
 fn assembly_reference(xml: &mut String, name: &str, path: &Path) -> io::Result<()> {

@@ -114,6 +114,7 @@ fn cli(run: &mut Run) -> ExitCode {
         sdk::Framework::None
     };
     let mut nuget = Default::default();
+    let mut project_references = Vec::new();
     let mut manifest_hash = None;
     let package = if let Some(path) = &manifest_path {
         let mut manifest = match manifest::Manifest::load(path, format) {
@@ -140,6 +141,7 @@ fn cli(run: &mut Run) -> ExitCode {
             framework = manifest.framework;
         }
         nuget = manifest.nuget;
+        project_references = manifest.project_references;
         manifest_hash = Some(manifest.content_hash);
         sources = manifest.sources;
         if matches!(
@@ -174,6 +176,7 @@ fn cli(run: &mut Run) -> ExitCode {
             path,
             framework,
             nuget: nuget.clone(),
+            projects: project_references.clone(),
         });
     }
     if let Action::Fmt { check } = action {
@@ -194,6 +197,7 @@ fn cli(run: &mut Run) -> ExitCode {
     let mut selected_sdk = None;
     if matches!(action, Action::Run)
         && !nuget.is_empty()
+        && project_references.is_empty()
         && let Some((package, manifest_hash)) = package.zip(manifest_hash)
         && let Ok((selection, sdk_path)) = sdk::run_version(manifest::directory(package.manifest))
     {
@@ -252,7 +256,7 @@ fn cli(run: &mut Run) -> ExitCode {
         } else {
             (Path::new(manifest::DEFAULT), "oxel_editor")
         };
-        let resolution = if has_framework && nuget.is_empty() {
+        let resolution = if has_framework && nuget.is_empty() && project_references.is_empty() {
             match action {
                 Action::Check { .. } | Action::Lsp { .. } | Action::Test { list: true, .. } => {
                     sdk::probe_framework(path, name, framework).ok()
@@ -277,7 +281,7 @@ fn cli(run: &mut Run) -> ExitCode {
                 sdk::SdkProject::restore(
                     (path, selected_sdk.as_ref()),
                     name,
-                    &nuget,
+                    (&nuget, &project_references),
                     native.then_some(package.map_or(&[], |package| package.static_libraries)),
                     lock_mode,
                     framework,

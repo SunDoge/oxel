@@ -28,6 +28,7 @@ name = "geometry-demo"
 sources = ["main.oxel", "geometry.oxel"]
 # test_sources = ["tests/geometry.oxel"]
 # references = ["lib/GeometrySupport.dll"]
+# project_references = ["../GeometrySupport/GeometrySupport.csproj"]
 ```
 
 Use `oxel.toml` to name a package and list its source files and optional local CLR assemblies. The compiler reads source files in the listed order and resolves relative paths from the manifest directory. Additional `--reference` paths resolve from the calling directory. Each executable package has one `main` function.
@@ -43,6 +44,16 @@ oxel lsp --manifest-path examples/project/oxel.toml
 ```
 
 Run `check`, `compile`, `run` or `publish` without source arguments from the manifest directory to use its `oxel.toml`. Compiled and published artifacts use the package name and go under that project’s `target/oxel/`. A published package selects the .NET SDK from the project directory, and `run` preserves the caller’s working directory. The language server reads the manifest at startup. Explicit source files are also supported as a separate invocation. [Example manifest](../examples/project/oxel.toml)
+
+### Reference a C# project
+
+List SDK-style C# library projects under `package.project_references`.
+Paths are relative to the Oxel manifest. The .NET SDK builds them in Release
+configuration and resolves their project and NuGet dependencies. Oxel uses the
+resolved reference assemblies for type checking and the SDK packages the
+runtime files. Changes to the C# projects are picked up on the next Oxel
+command. The language server resolves those references at startup. Local
+prebuilt assemblies can still be listed in `package.references`.
 
 ### Managed libraries
 
@@ -67,13 +78,12 @@ dotnet build consumer/Consumer.csproj
 
 Add `<Import Project="Oxel.Wrapper.props" />` inside the C# project's
 `<Project>` element. The import references the compiled Oxel DLL and local CLR
-dependencies, carries framework and NuGet references from the Oxel manifest,
+dependencies, carries project, framework and NuGet references from the Oxel manifest,
 and copies declared native libraries into the C# build and publish outputs.
 For NuGet dependencies, the consuming SDK resolves packages for its own
 target framework. Use the imported package references in the C# project and
-configure the NuGet feeds required by both projects. For prebuilt native
-libraries, use an Oxel build targeting the same OS and architecture as the
-C# consumer.
+configure the NuGet feeds required by both projects. For native libraries, use an Oxel build targeting the same OS and architecture
+as the C# consumer.
 
 The import contains local absolute paths. Regenerate it after building a new
 wrapper artifact or moving the workspace.

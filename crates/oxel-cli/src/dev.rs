@@ -147,11 +147,12 @@ fn resolve_references(
     format: Format,
 ) -> Result<References, ExitCode> {
     let use_framework = project.framework != sdk::Framework::None;
-    let resolved = if use_framework && project.nuget.is_empty() {
-        sdk::probe_framework(path, &project.name, project.framework).ok()
-    } else {
-        None
-    };
+    let resolved =
+        if use_framework && project.nuget.is_empty() && project.project_references.is_empty() {
+            sdk::probe_framework(path, &project.name, project.framework).ok()
+        } else {
+            None
+        };
     let resolved = match resolved {
         Some(resolution) => Some(resolution),
         None if use_framework || !project.nuget.is_empty() => {
@@ -163,7 +164,7 @@ fn resolve_references(
             let sdk = sdk::SdkProject::restore(
                 (path, None),
                 &project.name,
-                &project.nuget,
+                (&project.nuget, &project.project_references),
                 None,
                 mode,
                 project.framework,
