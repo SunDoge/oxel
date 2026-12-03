@@ -1,0 +1,83 @@
+use Wire::Proto::Reading as ProtoReading;
+use Wire::Flat::Reading as FlatReading;
+use Google::Protobuf::MessageExtensions;
+use Google::FlatBuffers::{FlatBufferBuilder, ByteBuffer};
+use System::Diagnostics::Stopwatch;
+
+fn protobuf(message: ProtoReading) -> i32 {
+    let decoded = ProtoReading.Parser.ParseFrom(MessageExtensions.ToByteArray(message));
+    decoded.Samples.Count + decoded.Samples[decoded.Samples.Count - 1] as i32
+}
+
+fn unpack_flat(builder: FlatBufferBuilder, samples: f32[], bulk: bool, copy: bool) -> FlatReading {
+    builder.Clear();
+    let samples_offset = if bulk {
+        FlatReading.CreateSamplesVectorBlock(builder, samples)
+    } else {
+        FlatReading.CreateSamplesVector(builder, samples)
+    };
+    let offset = FlatReading.CreateReading(builder, 0, 100, samples_offset);
+    FlatReading.FinishReadingBuffer(builder, offset);
+    let buffer = if copy {
+        new ByteBuffer(builder.SizedByteArray())
+    } else {
+        builder.DataBuffer
+    };
+    FlatReading.GetRootAsReading(buffer)
+}
+
+fn flatbuffers(builder: FlatBufferBuilder, samples: f32[], bulk: bool, copy: bool) -> i32 {
+    let decoded = unpack_flat(builder, samples, bulk, copy);
+    decoded.SamplesLength + decoded.Samples(decoded.SamplesLength - 1) as i32
+}
+
+fn measure(name: string, round_trip: fn() -> i32) {
+    let iterations = 200;
+    let expected = 32768 + 255;
+    for _ in 0..100 {
+        assert(round_trip() == expected);
+    }
+
+    let timer = Stopwatch.StartNew();
+    let before = System.GC.GetAllocatedBytesForCurrentThread();
+    let mut checksum = 0;
+    for _ in 0..iterations {
+        checksum += round_trip();
+    }
+    let allocated = System.GC.GetAllocatedBytesForCurrentThread() - before;
+    timer.Stop();
+    assert(checksum == expected * iterations);
+
+    let us = timer.Elapsed.TotalMicroseconds / (iterations as f64);
+    println($"{name}: {us} us, {allocated / (iterations as i64)} B/op");
+}
+
+fn main() {
+    let samples = new f32[32768];
+    let proto = new ProtoReading();
+    for i in 0..samples.Length {
+        let value = (i % 256) as f32;
+        samples[i] = value;
+        proto.Samples.Add(value);
+    }
+    let builder = new FlatBufferBuilder(132000);
+    let decoded = ProtoReading.Parser.ParseFrom(MessageExtensions.ToByteArray(proto));
+    let flat = unpack_flat(builder, samples, true, false);
+    assert(decoded.Samples.Count == samples.Length && flat.SamplesLength == samples.Length);
+    for i in 0..samples.Length {
+        assert(decoded.Samples[i] == samples[i] && flat.Samples(i) == samples[i]);
+    }
+
+    measure("protobuf bytes", || {
+        protobuf(proto)
+    });
+    measure("flatbuffers element bytes", || {
+        flatbuffers(builder, samples, false, true)
+    });
+    measure("flatbuffers block bytes", || {
+        flatbuffers(builder, samples, true, true)
+    });
+    measure("flatbuffers block view", || {
+        flatbuffers(builder, samples, true, false)
+    });
+}

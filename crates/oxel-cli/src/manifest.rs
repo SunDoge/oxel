@@ -29,12 +29,22 @@ pub(super) struct Manifest {
     pub test_sources: Vec<PathBuf>,
     pub references: Vec<PathBuf>,
     pub project_references: Vec<PathBuf>,
+    pub project_cache: Option<ProjectCache>,
     pub native_libraries: Vec<NativeLibrary>,
     pub aot_dynamic_libraries: Vec<NativeLibrary>,
     pub static_libraries: Vec<StaticLibrary>,
     pub cargo_dependencies: Vec<cargo_native::Dependency>,
     pub nuget: BTreeMap<String, String>,
     pub framework: Framework,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ProjectCache {
+    #[serde(default)]
+    pub inputs: Vec<PathBuf>,
+    #[serde(default)]
+    pub tool_env: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +78,7 @@ struct Package {
     references: Vec<Spanned<PathBuf>>,
     #[serde(default)]
     project_references: Vec<Spanned<PathBuf>>,
+    project_cache: Option<Spanned<ProjectCache>>,
     #[serde(default)]
     native_libraries: Vec<Spanned<PathBuf>>,
     #[serde(default)]
@@ -194,6 +205,50 @@ impl Manifest {
             "managed project",
             &mut HashSet::new(),
         )?;
+        let project_cache = package
+            .project_cache
+            .map(|cache| {
+                let span = cache.span();
+                let mut cache = cache.into_inner();
+                if project_references.is_empty() {
+                    return Err(invalid(
+                        span,
+                        "package.project_cache requires project_references",
+                    ));
+                }
+                if cache.inputs.iter().any(|path| path.as_os_str().is_empty()) {
+                    return Err(invalid(span, "project cache paths must not be empty"));
+                }
+                if cache.tool_env.iter().any(|name| {
+                    name.is_empty()
+                        || !name
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                }) {
+                    return Err(invalid(
+                        span,
+                        "project cache tool_env must name environment variables",
+                    ));
+                }
+                cache.inputs = cache
+                    .inputs
+                    .into_iter()
+                    .map(|path| directory.join(path))
+                    .collect();
+                cache
+                    .inputs
+                    .extend(project_references.iter().map(|project| {
+                        project
+                            .parent()
+                            .filter(|parent| !parent.as_os_str().is_empty())
+                            .unwrap_or_else(|| Path::new("."))
+                            .to_path_buf()
+                    }));
+                cache.inputs.sort();
+                cache.inputs.dedup();
+                Ok(cache)
+            })
+            .transpose()?;
         let mut framework = if package.framework || !project_references.is_empty() {
             Framework::Core
         } else {
@@ -309,6 +364,7 @@ impl Manifest {
                 &mut HashSet::new(),
             )?,
             project_references,
+            project_cache,
             native_libraries: native_libraries(directory, dynamic)?,
             aot_dynamic_libraries: native_libraries(directory, aot_dynamic)?,
             static_libraries,

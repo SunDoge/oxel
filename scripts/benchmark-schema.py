@@ -40,12 +40,15 @@ def generation_times(root):
     return tuple(output.stat().st_mtime_ns for output in outputs)
 
 
-def benchmark(cli, samples, env):
+def benchmark(cli, samples, env, uncached):
     times = {case: [] for case in ("first run", "unchanged", "Oxel edit", "schema edit", "C# dependency edit")}
     for _ in range(samples):
         with TemporaryDirectory(prefix="oxel-schema-") as tmp:
             root = Path(tmp)
             shutil.copytree(EXAMPLE, root, dirs_exist_ok=True, ignore=shutil.ignore_patterns("target", "bin", "obj"))
+            if uncached:
+                manifest = root / "oxel.toml"
+                manifest.write_text(manifest.read_text(encoding="utf-8").split("[package.project_cache]")[0], encoding="utf-8")
             times["first run"].append(run(root, cli, env, (30, 1, 30, 100)))
             generated = generation_times(root)
             times["unchanged"].append(run(root, cli, env, (30, 1, 30, 100)))
@@ -72,6 +75,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--oxel", type=Path, default=ROOT / "target/release/oxel")
     parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument("--uncached", action="store_true", help="use the ordinary SDK build path")
     args = parser.parse_args()
     if args.samples <= 0:
         parser.error("--samples must be positive")
@@ -87,7 +91,7 @@ def main():
         if reported != version:
             parser.error(f"Expected {version}, got {reported}")
         env[variable] = path
-    times = benchmark(args.oxel.resolve(), args.samples, env)
+    times = benchmark(args.oxel.resolve(), args.samples, env, args.uncached)
     for case, values in times.items():
         print(f"{case:<20} {statistics.median(values):7.1f} ms  [{min(values):.1f}, {max(values):.1f}]")
 

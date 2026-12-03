@@ -116,7 +116,47 @@ Each sample starts in a new project directory and may reuse the machine's
 NuGet package cache. The driver verifies serialization round trips and
 checks that an Oxel-only edit leaves both generated files intact. It also
 edits both schemas and the transitive C# project, then verifies the changed
-outputs. Use `--oxel /path/to/oxel` to compare compiler builds.
+outputs. Use `--uncached` to measure the ordinary SDK path and `--oxel /path/to/oxel` to compare compiler builds.
+
+On Linux with a Core Ultra 9 285K and SDK 10.0.403, five runs per
+configuration with warm NuGet packages gave these medians:
+
+| Change | Ordinary SDK path | Project input cache |
+|---|---:|---:|
+| First run | 2,223 ms | 2,279 ms |
+| Unchanged | 2,163 ms | 136 ms |
+| Oxel source | 2,100 ms | 398 ms |
+| Both schemas | 2,198 ms | 2,266 ms |
+| Transitive C# source | 2,117 ms | 2,271 ms |
+
+The same generated bindings also have a batch benchmark:
+
+```sh
+mise exec protoc@36.2 flatc@25.2.10 -- sh -c '
+  ProtocExe="$(command -v protoc)" FlatcExe="$(command -v flatc)" \
+    target/release/oxel run --manifest-path examples/schema_interop/batches.toml
+'
+```
+
+The benchmark encodes 32,768 floats (128 KiB of values), parses the result,
+and reads its length and last value on each iteration. It checks all values
+outside the timed loop. It reuses the input message and FlatBuffers builder,
+and reports elapsed microseconds and managed bytes allocated on the current
+thread. The FlatBuffers block path uses `CreateSamplesVectorBlock`. Its view
+variant reads `DataBuffer` immediately, before `Clear()` can invalidate it.
+Use the byte-array variant when the result needs independent storage, such as
+when handing it off for asynchronous work. The benchmark excludes transport,
+model execution and process startup.
+
+The same machine gave the following medians over five processes:
+
+| Path | Time/op | Managed bytes/op |
+|---|---:|---:|
+| Protobuf byte array | 13.3 μs | 262,504 |
+| FlatBuffers element writer and byte array | 128.1 μs | 131,200 |
+| FlatBuffers block writer and byte array | 52.2 μs | 131,200 |
+| FlatBuffers block writer and immediate buffer view | 2.4 μs | 0 |
+
 
 ### Oxel and CPython
 

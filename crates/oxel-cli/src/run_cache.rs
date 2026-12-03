@@ -1,4 +1,4 @@
-//! Reuses the SDK's dependency outputs across edits to locked NuGet scripts.
+//! Reuses SDK dependency outputs across edits to an Oxel script.
 
 use std::{
     collections::HashMap,
@@ -16,12 +16,15 @@ pub(super) struct Inputs<'a> {
     pub manifest_hash: blake3::Hash,
     pub sources: &'a [PathBuf],
     pub references: &'a [PathBuf],
+    pub project_cache: Option<&'a manifest::ProjectCache>,
+    pub needs_lock: bool,
     pub framework: sdk::Framework,
     pub debug: bool,
 }
 
 pub(super) struct Cache {
-    lock: PathBuf,
+    lock: Option<PathBuf>,
+    project_cache: Option<manifest::ProjectCache>,
     files: Vec<PathBuf>,
     sources: Vec<PathBuf>,
     project: PathBuf,
@@ -114,12 +117,14 @@ impl Cache {
     ) -> Option<Self> {
         let project =
             std::path::absolute(manifest::directory(inputs.package.manifest).join(".")).ok()?;
-        let lock = sdk::lock_path(inputs.package.manifest, &selection.1, None);
-        if !lock.is_file() {
+        let lock = inputs
+            .needs_lock
+            .then(|| sdk::lock_path(inputs.package.manifest, &selection.1, None));
+        if lock.as_ref().is_some_and(|path| !path.is_file()) {
             return None;
         }
-        let files: Vec<_> = [inputs.package.manifest, lock.as_path()]
-            .into_iter()
+        let files: Vec<_> = std::iter::once(inputs.package.manifest)
+            .chain(lock.as_deref())
             .chain(inputs.references.iter().map(PathBuf::as_path))
             .chain(
                 inputs
@@ -142,13 +147,21 @@ impl Cache {
         base.update(&[u8::from(inputs.debug)]);
         base.update(&(inputs.references.len() as u64).to_le_bytes());
         hash_environment(&mut base).ok()?;
-        let key = fingerprint(&base, &files, &project, inputs.manifest_hash).ok()?;
+        let key = fingerprint(
+            &base,
+            &files,
+            &project,
+            inputs.manifest_hash,
+            inputs.project_cache,
+        )
+        .ok()?;
         let source_key = paths_hash("oxel run sources", inputs.sources).ok()?;
         let entry = artifact_directory(&project)
             .join("run-cache")
             .join(key.to_hex().as_str());
         Some(Self {
             lock,
+            project_cache: inputs.project_cache.cloned(),
             files,
             sources: inputs.sources.to_vec(),
             project,
@@ -160,8 +173,8 @@ impl Cache {
         })
     }
 
-    pub fn lock(&self) -> &Path {
-        &self.lock
+    pub fn lock(&self) -> Option<&Path> {
+        self.lock.as_deref()
     }
 
     pub fn lookup(&self, name: &str) -> Option<Hit> {
@@ -211,7 +224,18 @@ impl Cache {
     ) -> Option<PathBuf> {
         // The SDK and compiler read inputs independently. Publish only for a
         // snapshot that still matches the one taken before building.
-        if fingerprint(&self.base, &self.files, &self.project, self.manifest_hash).ok()? != self.key
+        if self.project_cache.is_some() && references.is_none() {
+            return None;
+        }
+        if fingerprint(
+            &self.base,
+            &self.files,
+            &self.project,
+            self.manifest_hash,
+            self.project_cache.as_ref(),
+        )
+        .ok()?
+            != self.key
             || paths_hash("oxel run sources", &self.sources).ok()? != self.source_key
         {
             return None;
@@ -307,6 +331,7 @@ fn fingerprint(
     files: &[PathBuf],
     project: &Path,
     manifest_hash: blake3::Hash,
+    project_cache: Option<&manifest::ProjectCache>,
 ) -> io::Result<blake3::Hash> {
     let mut hash = base.clone();
     let (manifest, inputs) = files.split_first().expect("manifest input");
@@ -325,7 +350,78 @@ fn fingerprint(
     }
     hash_file(&mut hash, &env::current_exe()?)?;
     hash_config(&mut hash, project)?;
+    if let Some(cache) = project_cache {
+        field(&mut hash, b"managed project inputs");
+        hash_project_inputs(&mut hash, cache)?;
+    }
     Ok(hash.finalize())
+}
+
+fn hash_project_inputs(
+    hash: &mut blake3::Hasher,
+    cache: &manifest::ProjectCache,
+) -> io::Result<()> {
+    for path in &cache.inputs {
+        hash_project_tree(hash, path)?;
+        let physical = fs::canonicalize(path)?;
+        let directory = if physical.is_dir() {
+            physical.as_path()
+        } else {
+            manifest::directory(&physical)
+        };
+        for ancestor in directory.ancestors() {
+            let mut configs = config_files(ancestor, |name| {
+                matches!(
+                    name,
+                    "Directory.Build.props"
+                        | "Directory.Build.targets"
+                        | "Directory.Build.rsp"
+                        | "Directory.Packages.props"
+                        | "global.json"
+                        | "MSBuild.rsp"
+                ) || name.eq_ignore_ascii_case("NuGet.Config")
+            })?;
+            configs.sort_unstable();
+            for config in configs {
+                hash_file(hash, &config)?;
+            }
+        }
+    }
+    for variable in &cache.tool_env {
+        let tool = env::var_os(variable)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| io::Error::other("project cache tool path must be absolute"))?;
+        hash_file(hash, &tool)?;
+    }
+    Ok(())
+}
+
+fn hash_project_tree(hash: &mut blake3::Hasher, path: &Path) -> io::Result<()> {
+    let kind = fs::symlink_metadata(path)?.file_type();
+    if kind.is_file() {
+        field(hash, b"file");
+        return hash_file(hash, path);
+    }
+    if !kind.is_dir() {
+        return Err(io::Error::other("unsupported managed project cache input"));
+    }
+    field(hash, b"directory");
+    field(hash, path.as_os_str().as_encoded_bytes());
+    let mut entries = fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        if entry.file_type()?.is_dir()
+            && matches!(
+                entry.file_name().to_str(),
+                Some(".git" | "bin" | "obj" | "target")
+            )
+        {
+            continue;
+        }
+        hash_project_tree(hash, &entry.path())?;
+    }
+    Ok(())
 }
 
 pub(super) fn field(hash: &mut blake3::Hasher, bytes: &[u8]) {

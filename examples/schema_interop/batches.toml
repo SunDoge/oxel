@@ -1,0 +1,8 @@
+[package]
+name = "wire-batches"
+sources = ["batches.oxel"]
+project_references = ["schemas/Schemas.csproj"]
+
+[package.project_cache]
+inputs = ["defaults"]
+tool_env = ["ProtocExe", "FlatcExe"]

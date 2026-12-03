@@ -115,6 +115,7 @@ fn cli(run: &mut Run) -> ExitCode {
     };
     let mut nuget = Default::default();
     let mut project_references = Vec::new();
+    let mut project_cache = None;
     let mut manifest_hash = None;
     let package = if let Some(path) = &manifest_path {
         let mut manifest = match manifest::Manifest::load(path, format) {
@@ -142,6 +143,7 @@ fn cli(run: &mut Run) -> ExitCode {
         }
         nuget = manifest.nuget;
         project_references = manifest.project_references;
+        project_cache = manifest.project_cache;
         manifest_hash = Some(manifest.content_hash);
         sources = manifest.sources;
         if matches!(
@@ -196,8 +198,7 @@ fn cli(run: &mut Run) -> ExitCode {
     let has_framework = framework != sdk::Framework::None;
     let mut selected_sdk = None;
     if matches!(action, Action::Run)
-        && !nuget.is_empty()
-        && project_references.is_empty()
+        && (project_cache.is_some() || !nuget.is_empty() && project_references.is_empty())
         && let Some((package, manifest_hash)) = package.zip(manifest_hash)
         && let Ok((selection, sdk_path)) = sdk::run_version(manifest::directory(package.manifest))
     {
@@ -206,6 +207,8 @@ fn cli(run: &mut Run) -> ExitCode {
             manifest_hash,
             sources: &sources,
             references: &references,
+            project_cache: project_cache.as_ref(),
+            needs_lock: !nuget.is_empty(),
             framework,
             debug,
         };
@@ -507,7 +510,7 @@ fn execute(
                 let bundle = application
                     .cache
                     .as_ref()
-                    .filter(|cache| restored.lock.as_deref() == Some(cache.lock()))
+                    .filter(|cache| restored.lock.as_deref() == cache.lock())
                     .and_then(|cache| {
                         let inputs = restored
                             .run_references()

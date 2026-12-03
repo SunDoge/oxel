@@ -2,5 +2,6 @@ namespace Wire.Flat;
 table Reading {
   value:int;
   revision:int = 100;
+  samples:[float];
 }
 root_type Reading;

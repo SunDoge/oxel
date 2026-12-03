@@ -55,6 +55,31 @@ runtime files. Changes to the C# projects are picked up on the next Oxel
 command. The language server resolves those references at startup. Local
 prebuilt assemblies can still be listed in `package.references`.
 
+To reuse completed SDK bundles during `oxel run`, opt in with
+`[package.project_cache]`. Oxel fingerprints the directories of direct
+`.csproj` references, their enclosing MSBuild and NuGet configuration files,
+and the additional paths in `inputs`. List transitive project directories,
+external imports, linked sources, schema files and other build inputs outside
+the direct project directories. Paths are relative to `oxel.toml`.
+List environment variables that point to generator executables under
+`tool_env`. Their values must be absolute paths, and tool contents are fingerprinted.
+
+```toml
+[package.project_cache]
+inputs = ["defaults"]
+tool_env = ["ProtocExe", "FlatcExe"]
+```
+
+The cache suits builds whose outputs depend on those files, tools and the
+build environment. A project that reads other files or uses network data
+during a build should use the regular SDK path or declare the additional
+local inputs. Directory inputs skip `.git`, `bin`, `obj` and `target`
+subdirectories. If a build intentionally reads a file under one of those,
+list the particular file explicitly. Declared inputs, generated bundle
+integrity and the SDK references are checked before reusing an SDK bundle
+after an Oxel edit. The existing lockfile policy still applies to directly
+declared NuGet dependencies. [Schema interop example](../examples/schema_interop)
+
 ### Managed libraries
 
 Set `kind = "library"` under `[package]` to build a managed CLR library. The package name becomes its CLR namespace and must use dot-separated Oxel identifiers, such as `Samples.Math`. Oxel exports runtime functions on `Samples.Math.Program` and declared types under `Samples.Math` by default. A library can have a function named `main` with any supported signature.

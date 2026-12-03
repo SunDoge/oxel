@@ -3,4 +3,5 @@ option csharp_namespace = "Wire.Proto";
 
 message Reading {
   int32 value = 1;
+  repeated float samples = 5;
 }

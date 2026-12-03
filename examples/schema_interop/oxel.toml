@@ -2,3 +2,7 @@
 name = "wire-demo"
 sources = ["main.oxel"]
 project_references = ["schemas/Schemas.csproj"]
+
+[package.project_cache]
+inputs = ["defaults"]
+tool_env = ["ProtocExe", "FlatcExe"]

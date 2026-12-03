@@ -657,6 +657,9 @@ fn managed_project_references_build_and_follow_the_msbuild_graph() {
                 <Error Condition="$([System.IO.Path]::IsPathRooted('$(OutputPath)'))"
                        Text="Oxel packaging changed the referenced project's output directory" />
               </Target>
+              <Target Name="RecordBuild" AfterTargets="Build">
+                <WriteLinesToFile File="$(BaseIntermediateOutputPath)oxel-build.log" Lines="build" />
+              </Target>
             </Project>"#
         ),
     )
@@ -690,6 +693,9 @@ fn managed_project_references_build_and_follow_the_msbuild_graph() {
         name = "Samples.ManagedGraph"
         sources = ["main.oxel"]
         project_references = ["../facade/Facade.csproj"]
+
+        [package.project_cache]
+        inputs = ["../leaf"]
     "#;
     let expression = "Fixture.Facade.Value() + Fixture.Leaf.Value()";
     fs::write(app.join("oxel.toml"), manifest).unwrap();
@@ -700,8 +706,37 @@ fn managed_project_references_build_and_follow_the_msbuild_graph() {
     .unwrap();
     successful(cli(&app, &["check"], false));
     assert_eq!(successful(cli(&app, &["run"], false)).trim(), "30");
+    let cache = app.join("target/oxel/run-cache");
+    let records = || {
+        let mut paths: Vec<_> = fs::read_dir(&cache)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        paths.sort();
+        paths
+    };
+    let original = records();
+    assert_eq!(original.len(), 1);
+    let pointer = original[0].join("latest");
+    let first_bundle = fs::read_to_string(&pointer).unwrap();
+    let log = root.join("leaf/obj/oxel-build.log");
+    let first_builds = fs::read_to_string(&log).unwrap();
+    assert_eq!(successful(cli(&app, &["run"], false)).trim(), "30");
+    assert_eq!(fs::read_to_string(&pointer).unwrap(), first_bundle);
+    fs::write(
+        app.join("main.oxel"),
+        format!("fn main() {{ println({expression} + 1); }}"),
+    )
+    .unwrap();
+    assert_eq!(successful(cli(&app, &["run"], false)).trim(), "31");
+    assert_eq!(records(), original);
+    assert_ne!(fs::read_to_string(&pointer).unwrap(), first_bundle);
+    assert_eq!(fs::read_to_string(&log).unwrap(), first_builds);
+
     set_leaf(14);
-    assert_eq!(successful(cli(&app, &["run"], false)).trim(), "42");
+    assert_eq!(successful(cli(&app, &["run"], false)).trim(), "43");
+    assert_eq!(records().len(), 2);
+    assert_ne!(fs::read_to_string(&log).unwrap(), first_builds);
 
     fs::write(
         app.join("oxel.toml"),
