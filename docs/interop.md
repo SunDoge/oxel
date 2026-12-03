@@ -283,6 +283,34 @@ oxel bindgen examples/rust_bindgen/abi.rs --library oxel_rust_math \
 oxel run --manifest-path examples/rust_bindgen/oxel.toml
 ```
 
+### Build a Cargo dependency with the Oxel project
+
+Declare a Cargo package as the source of a native module in `oxel.toml`:
+
+```toml
+[native.oxel_native_math]
+cargo = "../native/Cargo.toml"
+```
+
+Give the Rust library the matching `[lib].name` and include `"cdylib"` in
+`crate-type`. Include `"staticlib"` as well to link the archive in a host
+Native AOT executable. Keep the Cargo lock file with the Rust project. The
+Oxel build invokes `cargo build --release --locked --lib --target host-tuple`
+and discovers artifacts from Cargo's output, including with a custom
+`CARGO_TARGET_DIR`. It uses the existing Oxel native asset staging for JIT
+and Native AOT. Cargo handles its own incremental builds. `check`, LSP and
+`test --list` use the Oxel declarations without invoking Cargo.
+
+Use `oxel bindgen` when the Rust ABI declarations change and include the
+generated Oxel source in the project. For a managed package with
+`kind = "library"`, C# can call the public Oxel methods through an assembly
+reference. Copy the staged native library into the C# application's output
+directory as part of the consuming build. A managed delegate passed by C#
+can travel through an Oxel wrapper and be invoked by Rust through a
+supported callback binding. Additional native runtime dependencies can
+still be listed separately in `package.native_libraries`.
+[Managed libraries](projects.md#managed-libraries)
+
 ### Rust buffers and callbacks
 
 The Rust count must immediately follow its pointer and use `usize`, `u32`, or `u64`. The generator selects the corresponding Oxel declaration modifier, such as `buffer`, `buffer32`, or `buffer64`. Oxel passes the array's element count automatically. The mutable forms also expose writes to the caller. Rust must use these buffers only during the call and leave them untouched for the read-only form. An empty buffer has count zero and must never be dereferenced.

@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    fs,
+    fs, io,
     ops::Range,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -13,6 +13,7 @@ use serde::Deserialize;
 use toml::Spanned;
 
 use crate::{
+    cargo_native,
     diagnostics::Format,
     native_assets::{NativeLibrary, StaticLibrary},
     sdk::{ASP_NET_CORE_NAME, CORE_NAME, Framework},
@@ -30,6 +31,7 @@ pub(super) struct Manifest {
     pub native_libraries: Vec<NativeLibrary>,
     pub aot_dynamic_libraries: Vec<NativeLibrary>,
     pub static_libraries: Vec<StaticLibrary>,
+    pub cargo_dependencies: Vec<cargo_native::Dependency>,
     pub nuget: BTreeMap<String, String>,
     pub framework: Framework,
 }
@@ -48,6 +50,7 @@ struct Document {
 #[serde(deny_unknown_fields)]
 struct NativeModule {
     dynamic: Option<Spanned<PathBuf>>,
+    cargo: Option<Spanned<PathBuf>>,
     #[serde(default, rename = "static")]
     archives: Vec<Spanned<PathBuf>>,
 }
@@ -83,6 +86,42 @@ impl Manifest {
             format.print(path, &source, &error);
             ExitCode::FAILURE
         })
+    }
+
+    pub fn build_cargo_dependencies(&mut self) -> io::Result<()> {
+        let mut names: HashSet<_> = self
+            .native_libraries
+            .iter()
+            .map(|item| item.name.to_ascii_lowercase())
+            .collect();
+        for dependency in &self.cargo_dependencies {
+            let (library, archive) = dependency.build().map_err(|error| {
+                io::Error::other(format!(
+                    "could not build native module '{}' from '{}': {error}",
+                    dependency.module,
+                    dependency.manifest.display()
+                ))
+            })?;
+            if !names.insert(library.name.to_ascii_lowercase()) {
+                return Err(io::Error::other(format!(
+                    "duplicate native library filename '{}'",
+                    library.name
+                )));
+            }
+            if let Some(archive) = archive {
+                self.static_libraries.push(StaticLibrary {
+                    module: dependency.module.clone(),
+                    archives: vec![archive],
+                });
+            } else {
+                self.aot_dynamic_libraries.push(NativeLibrary {
+                    path: library.path.clone(),
+                    name: library.name.clone(),
+                });
+            }
+            self.native_libraries.push(library);
+        }
+        Ok(())
     }
 
     fn parse(source: &str, directory: &Path) -> Result<Self, Diagnostic> {
@@ -163,10 +202,12 @@ impl Manifest {
         let mut dynamic = package.native_libraries;
         let mut aot_dynamic = dynamic.clone();
         let mut static_libraries = Vec::new();
+        let mut cargo_dependencies = Vec::new();
         for (module, entry) in native {
             let span = entry
-                .dynamic
+                .cargo
                 .as_ref()
+                .or(entry.dynamic.as_ref())
                 .map(Spanned::span)
                 .or_else(|| entry.archives.first().map(Spanned::span))
                 .unwrap_or_default();
@@ -180,10 +221,32 @@ impl Manifest {
                     format!("invalid native module name '{module}'"),
                 ));
             }
+            if let Some(cargo) = entry.cargo {
+                if entry.dynamic.is_some() || !entry.archives.is_empty() {
+                    return Err(invalid(
+                        span,
+                        "cargo cannot be combined with dynamic or static paths",
+                    ));
+                }
+                if cargo.get_ref().file_name().and_then(|name| name.to_str()) != Some("Cargo.toml")
+                {
+                    return Err(invalid(
+                        span,
+                        "cargo must name the native package's Cargo.toml",
+                    ));
+                }
+                cargo_dependencies.push(cargo_native::Dependency {
+                    module,
+                    manifest: directory.join(cargo.into_inner()),
+                });
+                continue;
+            }
             if entry.dynamic.is_none() && entry.archives.is_empty() {
                 return Err(invalid(
                     span,
-                    format!("native module '{module}' needs a dynamic library or static archives"),
+                    format!(
+                        "native module '{module}' needs a Cargo package, dynamic library or static archives"
+                    ),
                 ));
             }
             if let Some(library) = entry.dynamic {
@@ -227,6 +290,7 @@ impl Manifest {
             native_libraries: native_libraries(directory, dynamic)?,
             aot_dynamic_libraries: native_libraries(directory, aot_dynamic)?,
             static_libraries,
+            cargo_dependencies,
             nuget: packages(nuget)?,
             framework,
         })

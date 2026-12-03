@@ -26,7 +26,10 @@ pub(super) fn run(
     format: Format,
 ) -> Result<ExitStatus, ExitCode> {
     let project = Manifest::load(path, format)?;
-    if project.kind != AssemblyKind::Library || !project.native_libraries.is_empty() {
+    if project.kind != AssemblyKind::Library
+        || !project.native_libraries.is_empty()
+        || !project.cargo_dependencies.is_empty()
+    {
         return Err(format.error(
             path,
             "E0012",

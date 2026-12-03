@@ -1,6 +1,7 @@
 mod aot;
 mod arguments;
 mod bindgen;
+mod cargo_native;
 mod dev;
 mod diagnostics;
 mod fmt;
@@ -106,10 +107,23 @@ fn cli(run: &mut Run) -> ExitCode {
     let mut nuget = Default::default();
     let mut manifest_hash = None;
     let package = if let Some(path) = &manifest_path {
-        let manifest = match manifest::Manifest::load(path, format) {
+        let mut manifest = match manifest::Manifest::load(path, format) {
             Ok(manifest) => manifest,
             Err(exit) => return exit,
         };
+        if manifest.kind == AssemblyKind::Library && (native || matches!(action, Action::Run)) {
+            return usage_error(
+                format,
+                "managed libraries can be built with oxel compile and require an executable host",
+            );
+        }
+        let builds_native = matches!(
+            action,
+            Action::Compile | Action::Run | Action::Publish | Action::Test { list: false, .. }
+        );
+        if builds_native && let Err(error) = manifest.build_cargo_dependencies() {
+            return format.error(path, "E0015", error.to_string());
+        }
         if manifest.framework != sdk::Framework::None {
             framework = manifest.framework;
         }
@@ -151,12 +165,6 @@ fn cli(run: &mut Run) -> ExitCode {
         },
     );
     let kind = package.map_or(AssemblyKind::Executable, |package| package.kind);
-    if kind == AssemblyKind::Library && (native || matches!(action, Action::Run)) {
-        return usage_error(
-            format,
-            "managed libraries can be built with oxel compile and require an executable host",
-        );
-    }
     let has_framework = framework != sdk::Framework::None;
     let mut selected_sdk = None;
     if matches!(action, Action::Run)

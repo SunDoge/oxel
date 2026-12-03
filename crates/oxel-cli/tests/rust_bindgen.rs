@@ -842,3 +842,139 @@ static = ["libamount.a"]
     .unwrap();
     assert_eq!(publish(), b"42\n");
 }
+
+#[test]
+fn cargo_native_library_calls_work_from_oxel_and_csharp() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let native = root.join("native");
+    fs::create_dir_all(native.join("src")).unwrap();
+    fs::write(
+        native.join("Cargo.toml"),
+        r#"
+        [package]
+        name = "native-math-fixture"
+        version = "0.1.0"
+        edition = "2024"
+
+        [lib]
+        name = "oxel_native_math"
+        crate-type = ["cdylib", "staticlib"]
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        native.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"native-math-fixture\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let source = native.join("src/lib.rs");
+    let abi = r#"
+        /// oxel: callback callback
+        #[unsafe(no_mangle)]
+        pub extern "C" fn transform(value: i32, callback: extern "C" fn(i32) -> i32) -> i32 {
+            callback(value) + 1
+        }
+    "#;
+    fs::write(&source, abi).unwrap();
+    success(oxel(root).args([
+        "bindgen",
+        "native/src/lib.rs",
+        "--library",
+        "oxel_native_math",
+        "-o",
+        "bindings.oxel",
+    ]));
+    let manifest = r#"
+        [package]
+        name = "Samples.NativeMath"
+        kind = "library"
+        framework = true
+        sources = ["bindings.oxel", "facade.oxel"]
+
+        [native.oxel_native_math]
+        cargo = "native/Cargo.toml"
+    "#;
+    fs::write(root.join("oxel.toml"), manifest).unwrap();
+    fs::write(
+        root.join("facade.oxel"),
+        "fn Transform(n: i32, mapper: fn(i32) -> i32) -> i32 { transform(n, mapper) }",
+    )
+    .unwrap();
+
+    let rust_output = root.join("cargo-artifacts");
+    let project = || {
+        let mut cli = oxel(root);
+        cli.env("CARGO_TARGET_DIR", &rust_output);
+        cli
+    };
+    success(project().arg("check"));
+    assert!(!rust_output.exists());
+
+    let build = || {
+        let path = String::from_utf8(success(project().arg("compile"))).unwrap();
+        root.join(path.trim())
+    };
+    let assembly = build();
+    let native_name = format!(
+        "{}oxel_native_math{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    assert!(assembly.with_file_name(&native_name).is_file());
+
+    let consumer = root.join("consumer");
+    fs::create_dir(&consumer).unwrap();
+    fs::write(
+        consumer.join("Consumer.csproj"),
+        r#"<Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <OutputType>Exe</OutputType>
+            <TargetFramework>net10.0</TargetFramework>
+          </PropertyGroup>
+          <ItemGroup>
+            <Reference Include="Samples.NativeMath" HintPath="Samples.NativeMath.dll" />
+            <None Include="$(NativeFile)" CopyToOutputDirectory="PreserveNewest" />
+          </ItemGroup>
+        </Project>"#,
+    )
+    .unwrap();
+    fs::write(
+        consumer.join("Program.cs"),
+        "System.Console.WriteLine(Samples.NativeMath.Program.Transform(10, n => n * 3));",
+    )
+    .unwrap();
+    let run = |assembly: &Path| {
+        fs::copy(assembly, consumer.join("Samples.NativeMath.dll")).unwrap();
+        fs::copy(
+            assembly.with_file_name(&native_name),
+            consumer.join(&native_name),
+        )
+        .unwrap();
+        let output = success(
+            Command::new("dotnet")
+                .current_dir(&consumer)
+                .args(["run", "--project", "Consumer.csproj"])
+                .arg(format!("-p:NativeFile={native_name}")),
+        );
+        String::from_utf8(output).unwrap().trim().to_owned()
+    };
+    assert_eq!(run(&assembly), "31");
+
+    fs::write(&source, abi.replace("+ 1", "+ 2")).unwrap();
+    let updated = build();
+    assert_ne!(updated, assembly);
+    assert_eq!(run(&updated), "32");
+
+    let app = manifest
+        .replace("kind = \"library\"", "kind = \"executable\"")
+        .replace("\"facade.oxel\"]", "\"facade.oxel\", \"main.oxel\"]");
+    fs::write(root.join("oxel.toml"), app).unwrap();
+    fs::write(
+        root.join("main.oxel"),
+        "fn main() { println(Transform(10, |n| { n * 3 })); }",
+    )
+    .unwrap();
+    let output = String::from_utf8(success(project().arg("run"))).unwrap();
+    assert_eq!(output.trim(), "32");
+}
