@@ -38,7 +38,7 @@ struct CommandLine {
 #[derive(Subcommands)]
 enum Command {
     /// Generate a managed .NET assembly.
-    Compile(BuildInputs),
+    Compile(CompileInputs),
     /// Check syntax and types.
     Check(CheckInputs),
     /// Format Oxel source files.
@@ -57,6 +57,15 @@ enum Command {
     Bindgen(BindgenInputs),
     /// Start the language server over stdio.
     Lsp(EditorInputs),
+}
+
+#[derive(Args)]
+struct CompileInputs {
+    #[usage(flatten)]
+    build: BuildInputs,
+    /// Write MSBuild properties for a compiled managed library.
+    #[usage(long)]
+    msbuild_props: Option<PathBuf>,
 }
 
 #[derive(Args, Default)]
@@ -188,6 +197,7 @@ pub(super) struct Options {
     pub references: Vec<PathBuf>,
     pub arguments: Vec<OsString>,
     pub reload_manifest: Option<PathBuf>,
+    pub msbuild_props: Option<PathBuf>,
 }
 
 pub(super) fn parse() -> Result<Options, ExitCode> {
@@ -231,8 +241,12 @@ pub(super) fn parse() -> Result<Options, ExitCode> {
     let mut native = false;
     let mut arguments = Vec::new();
     let mut reload_manifest = None;
+    let mut msbuild_props = None;
     let (action, build) = match parsed.command {
-        Command::Compile(build) => (Action::Compile, build),
+        Command::Compile(compile) => {
+            msbuild_props = compile.msbuild_props;
+            (Action::Compile, compile.build)
+        }
         Command::Check(check) => (Action::Check { tests: check.tests }, check.build),
         Command::Fmt(inputs) => (
             Action::Fmt {
@@ -299,6 +313,7 @@ pub(super) fn parse() -> Result<Options, ExitCode> {
         references: build.reference,
         arguments,
         reload_manifest,
+        msbuild_props,
     })
 }
 

@@ -7,6 +7,7 @@ mod diagnostics;
 mod fmt;
 mod lsp;
 mod manifest;
+mod msbuild;
 mod native_assets;
 mod run_cache;
 mod sdk;
@@ -41,6 +42,7 @@ struct Run {
     status: Option<i32>,
     reload: Option<(PathBuf, bool)>,
     debug: bool,
+    msbuild: Option<msbuild::Export>,
     cache: Option<run_cache::Cache>,
     edit_bundle: Option<run_cache::EditBundle>,
 }
@@ -68,6 +70,7 @@ fn cli(run: &mut Run) -> ExitCode {
         mut references,
         arguments,
         reload_manifest,
+        msbuild_props,
     } = match arguments::parse() {
         Ok(options) => options,
         Err(exit) => return exit,
@@ -99,6 +102,12 @@ fn cli(run: &mut Run) -> ExitCode {
             }
         }
     }
+    if msbuild_props
+        .as_ref()
+        .is_some_and(|path| path.extension().is_none_or(|ext| ext != "props"))
+    {
+        return usage_error(format, "--msbuild-props must name a .props file");
+    }
     let mut framework = if framework {
         sdk::Framework::Core
     } else {
@@ -116,6 +125,9 @@ fn cli(run: &mut Run) -> ExitCode {
                 format,
                 "managed libraries can be built with oxel compile and require an executable host",
             );
+        }
+        if msbuild_props.is_some() && manifest.kind != AssemblyKind::Library {
+            return usage_error(format, "--msbuild-props requires a managed library project");
         }
         let builds_native = matches!(
             action,
@@ -151,6 +163,19 @@ fn cli(run: &mut Run) -> ExitCode {
     } else {
         None
     };
+    if let Some(path) = msbuild_props {
+        if package.is_none() {
+            return usage_error(
+                format,
+                "--msbuild-props requires a managed library manifest",
+            );
+        }
+        run.msbuild = Some(msbuild::Export {
+            path,
+            framework,
+            nuget: nuget.clone(),
+        });
+    }
     if let Action::Fmt { check } = action {
         return fmt::run(&sources, check, format);
     }
@@ -510,10 +535,13 @@ fn execute(
             }
             Action::Compile => {
                 return match sdk::store(directory, &output) {
-                    Ok(folder) => {
-                        println!("{}", folder.join(format!("{name}.dll")).display());
-                        ExitCode::SUCCESS
-                    }
+                    Ok(folder) => finish_compile(
+                        &folder.join(format!("{name}.dll")),
+                        &dependencies,
+                        libraries,
+                        application.msbuild.as_ref(),
+                        format,
+                    ),
                     Err(error) => format.error(
                         origin,
                         "E0004",
@@ -568,12 +596,35 @@ fn execute(
         artifacts = artifacts.join("lib");
     }
     match output.store(&artifacts) {
-        Ok(dll) => {
-            println!("{}", dll.display());
-            ExitCode::SUCCESS
-        }
+        Ok(dll) => finish_compile(
+            &dll,
+            &dependencies,
+            libraries,
+            application.msbuild.as_ref(),
+            format,
+        ),
         Err(err) => format.error(origin, "E0004", format!("could not write assembly: {err}")),
     }
+}
+
+fn finish_compile(
+    dll: &Path,
+    dependencies: &[Dependency],
+    libraries: &[NativeLibrary],
+    export: Option<&msbuild::Export>,
+    format: Format,
+) -> ExitCode {
+    if let Some(export) = export
+        && let Err(error) = export.write(dll, dependencies, libraries)
+    {
+        return format.error(
+            &export.path,
+            "E0004",
+            format!("could not write MSBuild import: {error}"),
+        );
+    }
+    println!("{}", dll.display());
+    ExitCode::SUCCESS
 }
 
 fn load_references(

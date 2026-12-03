@@ -846,7 +846,7 @@ static = ["libamount.a"]
 #[test]
 fn cargo_native_library_calls_work_from_oxel_and_csharp() {
     let folder = tempfile::tempdir().unwrap();
-    let root = folder.path();
+    let root = &folder.path().join("wrapper & 100%");
     let native = root.join("native");
     fs::create_dir_all(native.join("src")).unwrap();
     fs::write(
@@ -902,7 +902,7 @@ fn cargo_native_library_calls_work_from_oxel_and_csharp() {
     )
     .unwrap();
 
-    let rust_output = root.join("cargo-artifacts");
+    let rust_output = folder.path().join("cargo-artifacts");
     let project = || {
         let mut cli = oxel(root);
         cli.env("CARGO_TARGET_DIR", &rust_output);
@@ -911,8 +911,14 @@ fn cargo_native_library_calls_work_from_oxel_and_csharp() {
     success(project().arg("check"));
     assert!(!rust_output.exists());
 
+    let consumer = folder.path().join("consumer");
+    fs::create_dir(&consumer).unwrap();
+    let props = consumer.join("Oxel.NativeMath.props");
     let build = || {
-        let path = String::from_utf8(success(project().arg("compile"))).unwrap();
+        let path = String::from_utf8(success(
+            project().args(["compile", "--msbuild-props"]).arg(&props),
+        ))
+        .unwrap();
         root.join(path.trim())
     };
     let assembly = build();
@@ -923,8 +929,6 @@ fn cargo_native_library_calls_work_from_oxel_and_csharp() {
     );
     assert!(assembly.with_file_name(&native_name).is_file());
 
-    let consumer = root.join("consumer");
-    fs::create_dir(&consumer).unwrap();
     fs::write(
         consumer.join("Consumer.csproj"),
         r#"<Project Sdk="Microsoft.NET.Sdk">
@@ -932,10 +936,7 @@ fn cargo_native_library_calls_work_from_oxel_and_csharp() {
             <OutputType>Exe</OutputType>
             <TargetFramework>net10.0</TargetFramework>
           </PropertyGroup>
-          <ItemGroup>
-            <Reference Include="Samples.NativeMath" HintPath="Samples.NativeMath.dll" />
-            <None Include="$(NativeFile)" CopyToOutputDirectory="PreserveNewest" />
-          </ItemGroup>
+          <Import Project="Oxel.NativeMath.props" />
         </Project>"#,
     )
     .unwrap();
@@ -944,27 +945,36 @@ fn cargo_native_library_calls_work_from_oxel_and_csharp() {
         "System.Console.WriteLine(Samples.NativeMath.Program.Transform(10, n => n * 3));",
     )
     .unwrap();
-    let run = |assembly: &Path| {
-        fs::copy(assembly, consumer.join("Samples.NativeMath.dll")).unwrap();
-        fs::copy(
-            assembly.with_file_name(&native_name),
-            consumer.join(&native_name),
-        )
-        .unwrap();
-        let output = success(
-            Command::new("dotnet")
-                .current_dir(&consumer)
-                .args(["run", "--project", "Consumer.csproj"])
-                .arg(format!("-p:NativeFile={native_name}")),
-        );
+    let run = || {
+        let output = success(Command::new("dotnet").current_dir(&consumer).args([
+            "run",
+            "--project",
+            "Consumer.csproj",
+        ]));
         String::from_utf8(output).unwrap().trim().to_owned()
     };
-    assert_eq!(run(&assembly), "31");
+    assert_eq!(run(), "31");
 
     fs::write(&source, abi.replace("+ 1", "+ 2")).unwrap();
     let updated = build();
     assert_ne!(updated, assembly);
-    assert_eq!(run(&updated), "32");
+    assert_eq!(run(), "32");
+    let publish = consumer.join("publish");
+    success(
+        Command::new("dotnet")
+            .current_dir(&consumer)
+            .args(["publish", "Consumer.csproj", "--output"])
+            .arg(&publish),
+    );
+    assert!(publish.join(&native_name).is_file());
+    assert_eq!(
+        String::from_utf8(success(
+            Command::new("dotnet").arg(publish.join("Consumer.dll"))
+        ))
+        .unwrap()
+        .trim(),
+        "32"
+    );
 
     let app = manifest
         .replace("kind = \"library\"", "kind = \"executable\"")

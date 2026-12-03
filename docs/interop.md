@@ -304,8 +304,8 @@ and Native AOT. Cargo handles its own incremental builds. `check`, LSP and
 Use `oxel bindgen` when the Rust ABI declarations change and include the
 generated Oxel source in the project. For a managed package with
 `kind = "library"`, C# can call the public Oxel methods through an assembly
-reference. Copy the staged native library into the C# application's output
-directory as part of the consuming build. A managed delegate passed by C#
+reference. Generate an import with `oxel compile --msbuild-props` to copy the staged
+native library into the C# application's build and publish outputs. A managed delegate passed by C#
 can travel through an Oxel wrapper and be invoked by Rust through a
 supported callback binding. Additional native runtime dependencies can
 still be listed separately in `package.native_libraries`.

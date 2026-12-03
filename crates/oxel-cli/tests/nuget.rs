@@ -452,3 +452,60 @@ fn locks_the_restored_graph_until_explicitly_refreshed() {
     assert!(restore_failure(fixture.oxel("check", None)).contains("locked NuGet graph"));
     assert_eq!(fs::read(&lock).unwrap(), broken);
 }
+
+#[test]
+fn msbuild_export_resolves_local_assemblies_and_transitive_nuget_dependencies() {
+    let fixture = Fixture::new();
+    let root = fixture.workspace.path();
+    let project = root.join("app");
+    let manifest = project.join("oxel.toml");
+    let source = fs::read_to_string(&manifest).unwrap().replacen(
+        "name = 'nuget & demo'",
+        "name = 'Samples.Packaged'\nkind = 'library'",
+        1,
+    );
+    fs::write(manifest, source).unwrap();
+    fs::write(
+        project.join("main.oxel"),
+        "fn Evaluate() -> i32 { Program.subtract(Fixture.Facade.Number(), Fixture.Leaf.Number()) + 15 }",
+    )
+    .unwrap();
+    let consumer = root.join("consumer");
+    fs::create_dir(&consumer).unwrap();
+    let extension_rejected =
+        fixture.with_flags("compile", &["--msbuild-props", "consumer/Bad.xml"], None);
+    assert!(!extension_rejected.status.success());
+    assert!(!consumer.join("Bad.xml").exists());
+    success(fixture.with_flags(
+        "compile",
+        &["--msbuild-props", "consumer/Oxel.Packaged.props"],
+        None,
+    ));
+
+    let sdk = success(Command::new("dotnet").arg("--version").output().unwrap());
+    let major = sdk.split('.').next().unwrap();
+    fs::write(
+        consumer.join("Consumer.csproj"),
+        format!(
+            r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net{major}.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
+  <Import Project="Oxel.Packaged.props" />
+</Project>"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        consumer.join("Program.cs"),
+        "System.Console.WriteLine(Samples.Packaged.Program.Evaluate());",
+    )
+    .unwrap();
+    let output = success(
+        Command::new("dotnet")
+            .current_dir(consumer)
+            .env("NUGET_PACKAGES", root.join("packages"))
+            .args(["run", "--project", "Consumer.csproj"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(output.trim(), "30");
+}

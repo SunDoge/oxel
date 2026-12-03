@@ -804,7 +804,7 @@ pub(super) fn add_native_archives(
     Ok(())
 }
 
-fn msbuild_text(value: &str) -> String {
+pub(super) fn msbuild_text(value: &str) -> String {
     use std::fmt::Write as _;
     let mut escaped = String::new();
     for ch in value.chars() {

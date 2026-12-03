@@ -58,6 +58,26 @@ oxel test --manifest-path examples/math_library/oxel.toml
 
 The [example manifest](../examples/math_library/oxel.toml) writes `target/oxel/lib/Samples.Math.dll` inside the project directory. Add that DLL as a .NET assembly reference and call `Samples.Math.Program.add(10, 20)` from C# or Oxel. For an Oxel consumer, pass the path using `--reference`. With SDK or NuGet references, use the path printed by `compile` and provide the library's runtime dependencies to the consuming project. The executable host selects the runtime and can be published through Native AOT.
 
+To reference a local Oxel library from a C# project, generate an MSBuild import:
+
+```sh
+oxel compile --manifest-path wrapper/oxel.toml --msbuild-props consumer/Oxel.Wrapper.props
+dotnet build consumer/Consumer.csproj
+```
+
+Add `<Import Project="Oxel.Wrapper.props" />` inside the C# project's
+`<Project>` element. The import references the compiled Oxel DLL and local CLR
+dependencies, carries framework and NuGet references from the Oxel manifest,
+and copies declared native libraries into the C# build and publish outputs.
+For NuGet dependencies, the consuming SDK resolves packages for its own
+target framework. Use the imported package references in the C# project and
+configure the NuGet feeds required by both projects. For prebuilt native
+libraries, use an Oxel build targeting the same OS and architecture as the
+C# consumer.
+
+The import contains local absolute paths. Regenerate it after building a new
+wrapper artifact or moving the workspace.
+
 Use `internal fn`, `internal struct` or `internal enum` for implementation details shared within the assembly. The math example exposes `add` while keeping its operands, operation enum and evaluation helper internal. Public parameters, return types, fields, enum payloads and generic constraints must use public types. The compiler checks nested type arguments and array elements too.
 
 ### NuGet packages
