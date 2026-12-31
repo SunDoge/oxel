@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/SunDoge/oxel/compare/v0.1.2...v0.1.3) - 2026-12-31
+
+### Other
+
+- *(interop)* reuse SDK bundles for tracked C# projects
+- *(interop)* share managed project build outputs across SDK phases
+
 ## [0.1.2](https://github.com/SunDoge/oxel/compare/v0.1.1...v0.1.2) - 2026-12-03
 
 ### Added
